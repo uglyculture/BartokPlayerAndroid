@@ -12,8 +12,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -133,6 +136,15 @@ class MainActivity : ComponentActivity() {
                 var autoConnectBt by remember { mutableStateOf(prefs.getBoolean("auto_connect_bt", false)) }
                 var autoStartPlay by remember { mutableStateOf(prefs.getBoolean("auto_start_play", false)) }
                 var showBtPicker by remember { mutableStateOf(false) }
+                // Battery-optimization exemption keeps the background service from being killed
+                // (the logs showed ~daily process restarts). Prompt once, unless already exempt or
+                // the user opted out.
+                var showBatteryDialog by remember {
+                    mutableStateOf(
+                        !isIgnoringBatteryOptimizations() &&
+                            !prefs.getBoolean("battery_prompt_suppressed", false)
+                    )
+                }
 
                 // Monitor Bluetooth connection state
                 DisposableEffect(btDeviceAddress) {
@@ -261,7 +273,7 @@ class MainActivity : ComponentActivity() {
                     if (!btConnected) btConnecting = false
                 }
 
-                // Auto-connect BT and auto-start on launch
+                // Auto-connect BT and auto-start once on fresh app launch (not on every foreground)
                 LaunchedEffect(Unit) {
                     // Wait for MediaController to be ready
                     while (mediaController == null) delay(100L)
@@ -297,6 +309,21 @@ class MainActivity : ComponentActivity() {
                             controller.play()
                         }
                     }
+                }
+
+                // Battery optimization prompt
+                if (showBatteryDialog) {
+                    BatteryOptimizationDialog(
+                        onOpenSettings = {
+                            showBatteryDialog = false
+                            openBatteryOptimizationSettings()
+                        },
+                        onDismiss = { showBatteryDialog = false },
+                        onDontAskAgain = {
+                            showBatteryDialog = false
+                            prefs.edit().putBoolean("battery_prompt_suppressed", true).apply()
+                        }
+                    )
                 }
 
                 // Bluetooth device picker dialog
@@ -418,6 +445,17 @@ class MainActivity : ComponentActivity() {
                             isPlaying = false
                             isBuffering = false
                         } else {
+                            // Starting from stopped: if auto-connect is on and the saved BT device
+                            // isn't connected, try to reconnect it (it may have dropped while idle).
+                            if (autoConnectBt && !btConnected && !btConnecting) {
+                                val address = btDeviceAddress
+                                val hasPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                                if (address != null && hasPerm) {
+                                    btConnecting = true
+                                    connectBluetoothDevice(address)
+                                }
+                            }
                             val items = streamUrls.map { url ->
                                 MediaItem.Builder()
                                     .setUri(url)
@@ -435,6 +473,33 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 )
+            }
+        }
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = getSystemService(PowerManager::class.java) ?: return true
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    /**
+     * Opens the system battery-optimization list so the user can mark the app "Don't optimize".
+     * Uses ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS (no special permission, Play-policy safe)
+     * and falls back to the app details page if that activity is missing.
+     */
+    private fun openBatteryOptimizationSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        } catch (_: Exception) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null)
+                    )
+                )
+            } catch (_: Exception) {
+                Toast.makeText(this, "Beállítások nem elérhetők", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -603,12 +668,6 @@ fun BartokPlayerScreen(
                 fontWeight = FontWeight.Bold,
                 color = Cyan
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Magyar komolyzenei rádió",
-                fontSize = 14.sp,
-                color = DimText
-            )
 
             // Settings gear
             Spacer(Modifier.height(8.dp))
@@ -647,7 +706,7 @@ fun BartokPlayerScreen(
                 text = when {
                     isBuffering -> "Pufferelés..."
                     isPlaying -> "Lejátszás"
-                    else -> "Kész"
+                    else -> "Lejátszás leállítva"
                 },
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
@@ -884,6 +943,43 @@ fun SettingsDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Kész") }
+        },
+        containerColor = CardBackground
+    )
+}
+
+@Composable
+fun BatteryOptimizationDialog(
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+    onDontAskAgain: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Háttérben lejátszás") },
+        text = {
+            Column {
+                Text(
+                    "Az akkumulátor-optimalizálás leállíthatja a lejátszást, amikor a képernyő ki van " +
+                        "kapcsolva. A folyamatos, megszakítás nélküli lejátszáshoz kapcsold ki az " +
+                        "optimalizálást a Bartók Rádió esetében.",
+                    fontSize = 14.sp,
+                    color = Color.White
+                )
+                Spacer(Modifier.height(12.dp))
+                TextButton(
+                    onClick = onDontAskAgain,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                ) {
+                    Text("Ne kérdezd újra", color = DimText, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onOpenSettings) { Text("Beállítások megnyitása", color = Cyan) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Most nem", color = DimText) }
         },
         containerColor = CardBackground
     )

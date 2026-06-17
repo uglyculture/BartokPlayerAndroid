@@ -34,6 +34,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.coroutines.coroutineContext
 import kotlin.math.min
 
 class PlaybackService : MediaSessionService() {
@@ -43,6 +44,7 @@ class PlaybackService : MediaSessionService() {
     private val handler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
+    private val probeTimeoutMs = 6000L                 // hard per-probe deadline (covers DNS hangs)
     private val bufferingProgressCheckMs = 8000L      // re-check buffering progress this often
     private val minBufferProgressMs = 1000L           // need >=1s of new data per window, else treat as stalled
     private val maxRetryDurationMs = 60_000L          // stop the restart loop once recovery gap exceeds 60s
@@ -83,6 +85,11 @@ class PlaybackService : MediaSessionService() {
                     .build(),
                 true
             )
+            // Hold a partial WakeLock + WifiLock while playing so the CPU and WiFi radio stay
+            // alive in the background. Without this, Doze powers down WiFi and the socket dies,
+            // which was the dominant cause of background dropouts in the logs.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setHandleAudioBecomingNoisy(true)
             .build()
 
         player.addListener(object : Player.Listener {
@@ -223,7 +230,11 @@ class PlaybackService : MediaSessionService() {
             val jobs = streamUrls.mapIndexed { index, url ->
                 launch {
                     val start = System.currentTimeMillis()
-                    val reachable = probeStream(url)
+                    // Hard per-probe deadline: connectTimeout/readTimeout do NOT cover DNS
+                    // resolution, so a probe can otherwise block ~90s when the network is down.
+                    // withTimeoutOrNull cancels probeStream, which disconnects the connection and
+                    // unblocks the stuck connect()/read().
+                    val reachable = withTimeoutOrNull(probeTimeoutMs) { probeStream(url) } ?: false
                     val elapsed = System.currentTimeMillis() - start
                     results[index] = reachable
                     timings[index] = elapsed
@@ -244,30 +255,33 @@ class PlaybackService : MediaSessionService() {
         return null
     }
 
-    private fun probeStream(url: String): Boolean {
-        return try {
-            val connection = URL(url).openConnection() as HttpURLConnection
-            connection.requestMethod = "GET"
-            connection.connectTimeout = 5000
-            connection.readTimeout = 5000
-            connection.setRequestProperty("Range", "bytes=0-1")
-            try {
-                connection.connect()
-                val code = connection.responseCode
-                val stream = connection.inputStream
-                val byte = stream.read()
-                stream.close()
-                val ok = code in 200..399 && byte >= 0
-                if (!ok) {
-                    DebugLogger.d("  probe detail: code=$code, byte=$byte for $url")
-                }
-                ok
-            } finally {
-                connection.disconnect()
+    private suspend fun probeStream(url: String): Boolean = withContext(Dispatchers.IO) {
+        var connection: HttpURLConnection? = null
+        try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4000
+                readTimeout = 4000
+                setRequestProperty("Range", "bytes=0-1")
             }
+            connection = conn
+            // When this coroutine is cancelled (per-probe or whole-race timeout), disconnect()
+            // unblocks a connect()/read() stuck on DNS resolution or a dead socket. Without this
+            // the blocking call lived on as a zombie long after the race reported NONE.
+            coroutineContext[Job]?.invokeOnCompletion { conn.disconnect() }
+            conn.connect()
+            val code = conn.responseCode
+            val byte = conn.inputStream.use { it.read() }
+            val ok = code in 200..399 && byte >= 0
+            if (!ok) {
+                DebugLogger.d("  probe detail: code=$code, byte=$byte for $url")
+            }
+            ok
         } catch (ex: Exception) {
             DebugLogger.d("  probe exception for $url: ${ex.javaClass.simpleName}: ${ex.message}")
             false
+        } finally {
+            connection?.disconnect()
         }
     }
 
@@ -420,17 +434,7 @@ class PlaybackService : MediaSessionService() {
             networkCallback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     DebugLogger.i("NETWORK: available (${describeNetwork(cm, network)})")
-                    if (inRetryState) {
-                        handler.post {
-                            val p = mediaSession?.player ?: return@post
-                            if (inRetryState && p.playWhenReady) {
-                                DebugLogger.i("NETWORK: restored during retry — triggering fresh restartWithRace")
-                                retryStartTime = 0L
-                                consecutiveRetryFailures = 0
-                                restartWithRace(p)
-                            }
-                        }
-                    }
+                    triggerResumeIfRetrying("network available")
                 }
                 override fun onLost(network: Network) {
                     DebugLogger.w("NETWORK: lost")
@@ -441,6 +445,13 @@ class PlaybackService : MediaSessionService() {
                     DebugLogger.d("NETWORK: capabilities changed — down=${downKbps}kbps, up=${upKbps}kbps, " +
                             "wifi=${caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)}, " +
                             "cell=${caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)}")
+                    // onAvailable does NOT fire when an existing network (e.g. WiFi) merely regains
+                    // connectivity, only onCapabilitiesChanged does. Treat a validated link here as a
+                    // resume signal too, so a WiFi blip recovers in seconds instead of waiting for the
+                    // multi-minute offline fallback.
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                        triggerResumeIfRetrying("network validated")
+                    }
                 }
             }.also { cm.registerNetworkCallback(request, it) }
             // Log current state
@@ -452,6 +463,25 @@ class PlaybackService : MediaSessionService() {
             }
         } catch (ex: Exception) {
             DebugLogger.e("Failed to register network callback", ex)
+        }
+    }
+
+    /**
+     * Called when the network becomes usable again. If we're mid-recovery (including after the
+     * restart loop gave up and is waiting out the offline fallback), kick off a fresh race
+     * immediately. Guarded by raceJob so the flood of onCapabilitiesChanged callbacks can't stack
+     * up overlapping restarts.
+     */
+    private fun triggerResumeIfRetrying(reason: String) {
+        if (!inRetryState || raceJob?.isActive == true) return
+        handler.post {
+            val p = mediaSession?.player ?: return@post
+            if (inRetryState && p.playWhenReady && raceJob?.isActive != true) {
+                DebugLogger.i("NETWORK: usable ($reason) during retry — triggering fresh restartWithRace")
+                retryStartTime = 0L
+                consecutiveRetryFailures = 0
+                restartWithRace(p)
+            }
         }
     }
 
@@ -553,6 +583,7 @@ class PlaybackService : MediaSessionService() {
 
         @Volatile
         private var breakCount = 0
+        private var lastDiagLogMs = 0L
 
         fun onStreamBreak() {
             breakCount++
@@ -580,10 +611,16 @@ class PlaybackService : MediaSessionService() {
                 minBufferDurationUs = min(parameters.targetLiveOffsetUs / 2, minBufferDurationUs)
             }
             val shouldStart = minBufferDurationUs <= 0 || bufferedDurationUs >= minBufferDurationUs
+            // shouldStartPlayback is polled ~100x/sec; throttle the diagnostic to once a second so it
+            // doesn't bury the rest of the log (it was the bulk of the 10 MB captured).
             if (parameters.rebuffering || !shouldStart) {
-                DebugLogger.d("shouldStartPlayback: buffered=${bufferedDurationUs / 1000}ms, " +
-                        "required=${minBufferDurationUs / 1000}ms, rebuffering=${parameters.rebuffering}, " +
-                        "start=$shouldStart, breaks=$breakCount")
+                val now = System.currentTimeMillis()
+                if (now - lastDiagLogMs >= 1000L) {
+                    lastDiagLogMs = now
+                    DebugLogger.d("shouldStartPlayback: buffered=${bufferedDurationUs / 1000}ms, " +
+                            "required=${minBufferDurationUs / 1000}ms, rebuffering=${parameters.rebuffering}, " +
+                            "start=$shouldStart, breaks=$breakCount")
+                }
             }
             return shouldStart
         }
