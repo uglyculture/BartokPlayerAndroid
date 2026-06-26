@@ -21,7 +21,8 @@ data class ProgramInfo(
 
 data class ScheduleInfo(
     val current: ProgramInfo?,
-    val next: ProgramInfo?
+    val next: ProgramInfo?,
+    val programs: List<ProgramInfo> = emptyList()
 )
 
 object ProgramSchedule {
@@ -85,9 +86,15 @@ object ProgramSchedule {
                 programs.firstOrNull { it.start > now }
             }
 
-            ScheduleInfo(current, next)
+            ScheduleInfo(current, next, programs)
         } catch (_: Exception) {
             ScheduleInfo(null, null)
         }
+    }
+
+    /** The program airing at an arbitrary instant (epoch millis); null if none covers it. */
+    fun programAt(programs: List<ProgramInfo>, atMs: Long): ProgramInfo? {
+        val at = Date(atMs)
+        return programs.lastOrNull { it.start <= at && it.end > at }
     }
 }

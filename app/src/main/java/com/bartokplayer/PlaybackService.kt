@@ -3,6 +3,7 @@ package com.bartokplayer
 import android.app.PendingIntent
 import android.content.Intent
 import android.media.AudioManager
+import android.os.Bundle
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -24,6 +25,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +43,16 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.min
 
 class PlaybackService : MediaSessionService() {
+
+    companion object {
+        // Custom session commands sent by the UI controller.
+        const val CMD_TIME_TRAVEL = "com.bartokplayer.TIME_TRAVEL"
+        const val CMD_GO_LIVE = "com.bartokplayer.GO_LIVE"
+        // Bundle keys.
+        const val KEY_START_MS = "startMs"        // TIME_TRAVEL arg: absolute epoch ms to start from
+        const val KEY_IS_LIVE = "isLive"          // MediaMetadata extra: live vs AOD
+        const val KEY_WINDOW_START = "windowStartMs" // MediaMetadata extra: AOD window start (epoch ms)
+    }
 
     private var mediaSession: MediaSession? = null
     private var streamUrls: List<String> = emptyList()
@@ -56,6 +71,25 @@ class PlaybackService : MediaSessionService() {
     private var raceJob: Job? = null
     @Volatile private var inRetryState = false
     private var consecutiveRetryFailures = 0
+
+    // --- Time-travel (AOD) state ---
+    private enum class PlaybackMode { LIVE, TIME_TRAVEL }
+    @Volatile private var playbackMode = PlaybackMode.LIVE
+    // Absolute epoch time (ms) of the currently-loaded AOD file's position 0.
+    private var windowStartMs = 0L
+    private var liveEdgeRunnable: Runnable? = null
+
+    // Live-edge extension tuning (TIME_TRAVEL only).
+    private val liveEdgeCheckMs = 15_000L       // poll cadence for "near end of file?"
+    private val liveEdgeThresholdMs = 30_000L   // within this much of the file end → try to extend
+    private val liveEdgeMinNewMs = 30_000L      // need at least this much newly-recorded audio to re-anchor
+    private val liveEdgeWaitMs = 20_000L        // otherwise wait this long for the archive to grow
+    // The CDN archive lags real time by ~30s; requesting end=now returns 404. Stay this far behind.
+    private val liveLagMs = 60_000L
+    // The CDN builds the concatenated mp3 on demand, so time-to-first-byte grows with window length
+    // (~4s for 1h, ~8s for 3h — enough to trip the buffering-stall check). Cap the window so far-back
+    // jumps start quickly; extendAtLiveEdge re-anchors to keep playing past the window end.
+    private val maxWindowMs = 45 * 60_000L
 
     private lateinit var adaptiveLoadControl: AdaptiveLoadControl
 
@@ -99,9 +133,17 @@ class PlaybackService : MediaSessionService() {
                 error.cause?.let {
                     DebugLogger.e("  cause: ${it.javaClass.simpleName}: ${it.message}")
                 }
-                if (!player.playWhenReady || streamUrls.isEmpty()) {
-                    DebugLogger.w("  Ignoring error: playWhenReady=${player.playWhenReady}, " +
-                            "streams=${streamUrls.size}")
+                if (!player.playWhenReady) {
+                    DebugLogger.w("  Ignoring error: playWhenReady=false")
+                    return
+                }
+                if (playbackMode == PlaybackMode.TIME_TRAVEL) {
+                    DebugLogger.i("  AOD error — recovering at playhead (not racing live)")
+                    recoverAod(player)
+                    return
+                }
+                if (streamUrls.isEmpty()) {
+                    DebugLogger.w("  Ignoring error: no stream URLs")
                     return
                 }
                 DebugLogger.i("  Triggering restartWithRace due to player error")
@@ -136,7 +178,12 @@ class PlaybackService : MediaSessionService() {
                         scheduleStabilityReset()
                     }
                     Player.STATE_ENDED -> {
-                        DebugLogger.w("  Playback ENDED (live stream should not end)")
+                        if (playbackMode == PlaybackMode.TIME_TRAVEL) {
+                            DebugLogger.i("  AOD reached end of window — extending at live edge")
+                            extendAtLiveEdge(player)
+                        } else {
+                            DebugLogger.w("  Playback ENDED (live stream should not end)")
+                        }
                     }
                     Player.STATE_IDLE -> {
                         DebugLogger.i("  Player IDLE")
@@ -193,6 +240,7 @@ class PlaybackService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(pendingIntent)
+            .setCallback(SessionCallback())
             .build()
 
         registerNetworkCallback()
@@ -373,8 +421,9 @@ class PlaybackService : MediaSessionService() {
                 } else {
                     DebugLogger.w("  Buffering stalled: only +${progress}ms over " +
                             "${bufferingProgressCheckMs}ms (buffered=${nowBuffered}ms). " +
-                            "Triggering restartWithRace.")
-                    restartWithRace(player)
+                            "Triggering recovery.")
+                    if (playbackMode == PlaybackMode.TIME_TRAVEL) recoverAod(player)
+                    else restartWithRace(player)
                 }
             } else {
                 DebugLogger.d("  Buffering check fired but state resolved: " +
@@ -406,6 +455,10 @@ class PlaybackService : MediaSessionService() {
                 MediaMetadata.Builder()
                     .setTitle("Bartók Rádió")
                     .setArtist("Magyar Rádió")
+                    .setExtras(Bundle().apply {
+                        putBoolean(KEY_IS_LIVE, true)
+                        putLong(KEY_WINDOW_START, 0L)
+                    })
                     .build()
             )
             .setLiveConfiguration(
@@ -413,6 +466,164 @@ class PlaybackService : MediaSessionService() {
                     .build()
             )
             .build()
+    }
+
+    /**
+     * AOD (time-travel) media item. Finite file (no live configuration). Publishes the absolute
+     * window start so the controller can map currentPosition → wall-clock time.
+     */
+    private fun createAodMediaItem(url: String, startMs: Long): MediaItem {
+        return MediaItem.Builder()
+            .setUri(url)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("Bartók Rádió")
+                    .setArtist("Visszajátszás")
+                    .setExtras(Bundle().apply {
+                        putBoolean(KEY_IS_LIVE, false)
+                        putLong(KEY_WINDOW_START, startMs)
+                    })
+                    .build()
+            )
+            .build()
+    }
+
+    /**
+     * Time-travel primitive. Loads a fresh AOD mp3 that begins at [targetAbsoluteMs] and ends at
+     * "now", anchoring the player's position 0 to that absolute instant. All navigation
+     * (jump buttons, scrub, program taps, live-edge re-anchor) funnels through here. Because the
+     * CDN ignores Range requests, encoding the seek point in the URL avoids re-downloading.
+     */
+    private fun loadAod(player: Player, targetAbsoluteMs: Long) {
+        // The archive isn't available right up to the present; requesting end=now 404s. Pull the
+        // window end back behind the live edge, and keep start a bit before that so end > start.
+        val liveEnd = System.currentTimeMillis() - liveLagMs
+        val start = targetAbsoluteMs.coerceAtMost(liveEnd - 5_000L)
+        // Cap the window so the CDN starts streaming quickly; extendAtLiveEdge continues past it.
+        val end = min(start + maxWindowMs, liveEnd)
+        val url = AodUrl.url(start, end)
+        DebugLogger.i("loadAod: start=$start end=$end (window ${(end - start) / 1000}s) url=$url")
+
+        playbackMode = PlaybackMode.TIME_TRAVEL
+        windowStartMs = start
+        cancelBufferingTimeout()
+        cancelStabilityReset()
+        cancelLiveEdgeExtension()
+        raceJob?.cancel()
+        inRetryState = false
+        retryStartTime = 0L
+
+        player.setMediaItem(createAodMediaItem(url, start))
+        player.prepare()
+        player.playWhenReady = true
+        player.play()
+        scheduleLiveEdgeExtension(player)
+    }
+
+    /** Return to the live stream. */
+    private fun goLive(player: Player) {
+        DebugLogger.i("goLive: switching to live stream")
+        playbackMode = PlaybackMode.LIVE
+        windowStartMs = 0L
+        cancelBufferingTimeout()
+        cancelLiveEdgeExtension()
+        retryStartTime = 0L
+        inRetryState = false
+        consecutiveRetryFailures = 0
+        if (streamUrls.isEmpty()) return
+        player.setMediaItems(streamUrls.map { createMediaItem(it) })
+        player.prepare()
+        player.playWhenReady = true
+        player.play()
+    }
+
+    /** Recover an AOD stall/error by re-anchoring at the current playhead with a bounded backoff. */
+    private fun recoverAod(player: Player) {
+        val currentAbs = windowStartMs + player.currentPosition.coerceAtLeast(0L)
+        consecutiveRetryFailures++
+        val backoff = min(2000L * consecutiveRetryFailures, 10_000L)
+        DebugLogger.w("recoverAod: re-anchor at $currentAbs in ${backoff}ms (failure #$consecutiveRetryFailures)")
+        cancelBufferingTimeout()
+        handler.postDelayed({
+            if (playbackMode == PlaybackMode.TIME_TRAVEL && player.playWhenReady) loadAod(player, currentAbs)
+        }, backoff)
+    }
+
+    /**
+     * Called when AOD playback reaches (or nears) the end of the loaded window. If enough new audio
+     * has been recorded since the window was built, re-anchor at the playhead to pick it up;
+     * otherwise we've caught the live edge — wait for the archive to grow and retry.
+     */
+    private fun extendAtLiveEdge(player: Player) {
+        if (playbackMode != PlaybackMode.TIME_TRAVEL || !player.playWhenReady) return
+        val now = System.currentTimeMillis()
+        val currentAbs = windowStartMs + player.currentPosition.coerceAtLeast(0L)
+        val newContent = now - currentAbs
+        if (newContent >= liveEdgeMinNewMs) {
+            DebugLogger.i("extendAtLiveEdge: ${newContent / 1000}s of new audio — re-anchoring")
+            loadAod(player, currentAbs)
+        } else {
+            DebugLogger.i("extendAtLiveEdge: only ${newContent}ms new — waiting ${liveEdgeWaitMs}ms")
+            handler.postDelayed({ extendAtLiveEdge(player) }, liveEdgeWaitMs)
+        }
+    }
+
+    private fun scheduleLiveEdgeExtension(player: Player) {
+        cancelLiveEdgeExtension()
+        liveEdgeRunnable = Runnable {
+            if (playbackMode == PlaybackMode.TIME_TRAVEL && player.playWhenReady) {
+                val dur = player.duration
+                val pos = player.currentPosition
+                if (dur != C.TIME_UNSET && dur - pos <= liveEdgeThresholdMs) {
+                    extendAtLiveEdge(player)
+                } else {
+                    scheduleLiveEdgeExtension(player)
+                }
+            }
+        }.also { handler.postDelayed(it, liveEdgeCheckMs) }
+    }
+
+    private fun cancelLiveEdgeExtension() {
+        liveEdgeRunnable?.let { handler.removeCallbacks(it) }
+        liveEdgeRunnable = null
+    }
+
+    /** Handles the custom session commands sent by the UI (time-travel / go-live). */
+    private inner class SessionCallback : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                .buildUpon()
+                .add(SessionCommand(CMD_TIME_TRAVEL, Bundle.EMPTY))
+                .add(SessionCommand(CMD_GO_LIVE, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(sessionCommands)
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            val player = session.player
+            when (customCommand.customAction) {
+                CMD_TIME_TRAVEL -> {
+                    val startMs = args.getLong(KEY_START_MS, 0L)
+                    DebugLogger.i("onCustomCommand: TIME_TRAVEL startMs=$startMs")
+                    if (startMs > 0L) loadAod(player, startMs)
+                }
+                CMD_GO_LIVE -> {
+                    DebugLogger.i("onCustomCommand: GO_LIVE")
+                    goLive(player)
+                }
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
     }
 
     private fun loadStreamUrls(): List<String> {
@@ -473,6 +684,8 @@ class PlaybackService : MediaSessionService() {
      * up overlapping restarts.
      */
     private fun triggerResumeIfRetrying(reason: String) {
+        // Only the live stream uses the race-based reconnect; AOD recovers via recoverAod.
+        if (playbackMode == PlaybackMode.TIME_TRAVEL) return
         if (!inRetryState || raceJob?.isActive == true) return
         handler.post {
             val p = mediaSession?.player ?: return@post

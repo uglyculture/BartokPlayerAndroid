@@ -39,6 +39,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothAudio
@@ -59,6 +61,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -69,6 +73,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -80,10 +85,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.delay
@@ -116,14 +121,18 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val streamUrls = loadStreamUrls()
-
         setContent {
             BartokPlayerTheme {
                 var isPlaying by remember { mutableStateOf(false) }
                 var isBuffering by remember { mutableStateOf(false) }
                 var currentProgram by remember { mutableStateOf<ProgramInfo?>(null) }
                 var nextProgram by remember { mutableStateOf<ProgramInfo?>(null) }
+                var programs by remember { mutableStateOf<List<ProgramInfo>>(emptyList()) }
+                // Time-travel (AOD) state, mirrored from the service via MediaMetadata extras.
+                var isLive by remember { mutableStateOf(true) }
+                var windowStartMs by remember { mutableLongStateOf(0L) }
+                var playheadMs by remember { mutableLongStateOf(0L) }
+                var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
                 var btConnected by remember { mutableStateOf(false) }
                 var btConnecting by remember { mutableStateOf(false) }
                 var sleepTimerSeconds by remember { mutableIntStateOf(0) }
@@ -219,7 +228,21 @@ class MainActivity : ComponentActivity() {
                         val schedule = ProgramSchedule.fetch()
                         currentProgram = schedule.current
                         nextProgram = schedule.next
+                        programs = schedule.programs
                         delay(5 * 60 * 1000L)
+                    }
+                }
+
+                // Tick wall-clock + AOD playhead. Media3 doesn't push continuous position updates,
+                // so we poll while connected. nowMs also drives the live "current program" lookup.
+                LaunchedEffect(Unit) {
+                    while (isActive) {
+                        nowMs = System.currentTimeMillis()
+                        val c = mediaController
+                        if (c != null && !isLive) {
+                            playheadMs = windowStartMs + c.currentPosition.coerceAtLeast(0L)
+                        }
+                        delay(500L)
                     }
                 }
 
@@ -236,6 +259,10 @@ class MainActivity : ComponentActivity() {
                             mediaController = controller
                             isPlaying = controller.isPlaying
                             isBuffering = controller.playbackState == Player.STATE_BUFFERING
+                            controller.mediaMetadata.extras?.let { extras ->
+                                isLive = extras.getBoolean(PlaybackService.KEY_IS_LIVE, true)
+                                windowStartMs = extras.getLong(PlaybackService.KEY_WINDOW_START, 0L)
+                            }
                             controller.addListener(object : Player.Listener {
                                 override fun onIsPlayingChanged(playing: Boolean) {
                                     isPlaying = playing
@@ -243,6 +270,12 @@ class MainActivity : ComponentActivity() {
 
                                 override fun onPlaybackStateChanged(state: Int) {
                                     isBuffering = state == Player.STATE_BUFFERING
+                                }
+
+                                override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                                    val extras = mediaMetadata.extras ?: return
+                                    isLive = extras.getBoolean(PlaybackService.KEY_IS_LIVE, true)
+                                    windowStartMs = extras.getLong(PlaybackService.KEY_WINDOW_START, 0L)
                                 }
                             })
                         } catch (_: Exception) {}
@@ -293,20 +326,7 @@ class MainActivity : ComponentActivity() {
                     if (autoStartPlay) {
                         val controller = mediaController
                         if (controller != null && !controller.isPlaying && controller.playbackState != Player.STATE_BUFFERING) {
-                            val items = streamUrls.map { url ->
-                                MediaItem.Builder()
-                                    .setUri(url)
-                                    .setMediaMetadata(
-                                        MediaMetadata.Builder()
-                                            .setTitle("Bartók Rádió")
-                                            .setArtist("Magyar Rádió")
-                                            .build()
-                                    )
-                                    .build()
-                            }
-                            controller.setMediaItems(items)
-                            controller.prepare()
-                            controller.play()
+                            sendGoLive()
                         }
                     }
                 }
@@ -374,22 +394,9 @@ class MainActivity : ComponentActivity() {
                             controller.volume = 1f
                         } else {
                             sleepTimerSeconds = minutes * 60
-                            // Start playback if not already playing
+                            // Start playback if not already playing (keep the current mode if playing)
                             if (!controller.isPlaying && controller.playbackState != Player.STATE_BUFFERING) {
-                                val items = streamUrls.map { url ->
-                                    MediaItem.Builder()
-                                        .setUri(url)
-                                        .setMediaMetadata(
-                                            MediaMetadata.Builder()
-                                                .setTitle("Bartók Rádió")
-                                                .setArtist("Magyar Rádió")
-                                                .build()
-                                        )
-                                        .build()
-                                }
-                                controller.setMediaItems(items)
-                                controller.prepare()
-                                controller.play()
+                                sendGoLive()
                             }
                         }
                     },
@@ -456,21 +463,25 @@ class MainActivity : ComponentActivity() {
                                     connectBluetoothDevice(address)
                                 }
                             }
-                            val items = streamUrls.map { url ->
-                                MediaItem.Builder()
-                                    .setUri(url)
-                                    .setMediaMetadata(
-                                        MediaMetadata.Builder()
-                                            .setTitle("Bartók Rádió")
-                                            .setArtist("Magyar Rádió")
-                                            .build()
-                                    )
-                                    .build()
-                            }
-                            controller.setMediaItems(items)
-                            controller.prepare()
-                            controller.play()
+                            sendGoLive()
                         }
+                    },
+                    isLive = isLive,
+                    playheadMs = playheadMs,
+                    nowMs = nowMs,
+                    programs = programs,
+                    onTimeTravel = { startMs ->
+                        // Optimistic UI update: MediaMetadata.equals() ignores the extras bundle, so
+                        // onMediaMetadataChanged does NOT fire on AOD→AOD jumps (title/artist are
+                        // identical). Update locally so the scrubber and program highlight follow.
+                        isLive = false
+                        windowStartMs = startMs
+                        playheadMs = startMs
+                        sendTimeTravel(startMs)
+                    },
+                    onGoLive = {
+                        isLive = true
+                        sendGoLive()
                     }
                 )
             }
@@ -504,14 +515,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadStreamUrls(): List<String> {
-        return try {
-            assets.open("streams.txt").bufferedReader().useLines { lines ->
-                lines.filter { it.isNotBlank() && !it.trimStart().startsWith('#') }.toList()
-            }
-        } catch (_: Exception) {
-            emptyList()
-        }
+    /** Switch the service back to the live stream (also resets PlaybackMode.LIVE service-side). */
+    private fun sendGoLive() {
+        mediaController?.sendCustomCommand(
+            SessionCommand(PlaybackService.CMD_GO_LIVE, Bundle.EMPTY),
+            Bundle.EMPTY
+        )
+    }
+
+    /** Jump playback to an absolute wall-clock time (epoch ms) in the AOD archive. */
+    private fun sendTimeTravel(startMs: Long) {
+        mediaController?.sendCustomCommand(
+            SessionCommand(PlaybackService.CMD_TIME_TRAVEL, Bundle.EMPTY),
+            Bundle().apply { putLong(PlaybackService.KEY_START_MS, startMs) }
+        )
     }
 
     @Suppress("MissingPermission")
@@ -633,7 +650,13 @@ fun BartokPlayerScreen(
     onSleepTimer: (Int) -> Unit,
     onConnectBt: () -> Unit,
     onChangeBtDevice: () -> Unit,
-    onPlayStop: () -> Unit
+    onPlayStop: () -> Unit,
+    isLive: Boolean,
+    playheadMs: Long,
+    nowMs: Long,
+    programs: List<ProgramInfo>,
+    onTimeTravel: (Long) -> Unit,
+    onGoLive: () -> Unit
 ) {
     var showSettings by remember { mutableStateOf(false) }
 
@@ -851,6 +874,212 @@ fun BartokPlayerScreen(
             }
 
             Spacer(Modifier.height(24.dp))
+
+            TimeTravelPanel(
+                isLive = isLive,
+                playheadMs = playheadMs,
+                nowMs = nowMs,
+                programs = programs,
+                onTimeTravel = onTimeTravel,
+                onGoLive = onGoLive
+            )
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+private const val MINUTE_MS = 60_000L
+
+/**
+ * Time-travel ("Visszajátszás") controls: a live/behind-live indicator, quick-jump chips, a
+ * scrubber spanning the program currently under the playhead, the live button, and a tappable
+ * list of the day's programs. All navigation reports an absolute epoch time via [onTimeTravel].
+ */
+@Composable
+fun TimeTravelPanel(
+    isLive: Boolean,
+    playheadMs: Long,
+    nowMs: Long,
+    programs: List<ProgramInfo>,
+    onTimeTravel: (Long) -> Unit,
+    onGoLive: () -> Unit
+) {
+    val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    // The instant we treat as "where the user is": live → now, otherwise the AOD playhead.
+    val focusMs = if (isLive) nowMs else playheadMs
+    val focusProgram = ProgramSchedule.programAt(programs, focusMs)
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = CardBackground)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            // Header: mode indicator + LIVE button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isLive) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.RadioButtonChecked,
+                            contentDescription = null,
+                            tint = GreenAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("ÉLŐ", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GreenAccent)
+                    }
+                } else {
+                    val behind = ((nowMs - playheadMs).coerceAtLeast(0L) / 1000L)
+                    val behindText = if (behind >= 3600L) {
+                        String.format(Locale.US, "−%d:%02d:%02d", behind / 3600, (behind % 3600) / 60, behind % 60)
+                    } else {
+                        String.format(Locale.US, "−%d:%02d", behind / 60, behind % 60)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.FastRewind,
+                            contentDescription = null,
+                            tint = YellowAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Visszajátszás $behindText",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = YellowAccent
+                        )
+                    }
+                }
+                Button(
+                    onClick = onGoLive,
+                    shape = RoundedCornerShape(12.dp),
+                    enabled = !isLive,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isLive) CardBackground else Cyan,
+                        contentColor = if (isLive) DimText else Color.Black,
+                        disabledContainerColor = Color(0xFF2A2A2A),
+                        disabledContentColor = DimText
+                    ),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Text("ÉLŐ", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Scrubber across the program currently under the playhead
+            if (focusProgram != null) {
+                val progStart = focusProgram.start.time
+                val progEnd = focusProgram.end.time
+                val span = (progEnd - progStart).coerceAtLeast(1L)
+                val fraction = ((focusMs - progStart).toFloat() / span).coerceIn(0f, 1f)
+                // The right edge of the playable range within this program (can't seek the future).
+                val playableFraction = ((nowMs - progStart).toFloat() / span).coerceIn(0f, 1f)
+
+                Text(
+                    text = focusProgram.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                // While dragging, follow the finger locally; only jump (reload AOD) on release.
+                var dragValue by remember { mutableStateOf<Float?>(null) }
+                Slider(
+                    value = dragValue ?: fraction,
+                    onValueChange = { dragValue = it },
+                    onValueChangeFinished = {
+                        dragValue?.let { f ->
+                            val capped = f.coerceAtMost(playableFraction)
+                            onTimeTravel(progStart + (capped * span).toLong())
+                        }
+                        dragValue = null
+                    },
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Cyan,
+                        activeTrackColor = Cyan,
+                        inactiveTrackColor = Color(0xFF333333)
+                    )
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(timeFormat.format(focusProgram.start), fontSize = 11.sp, color = DimText)
+                    Text(timeFormat.format(focusProgram.end), fontSize = 11.sp, color = DimText)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Quick-jump chips
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Vissza:", fontSize = 13.sp, color = DimText)
+                listOf(1, 5, 15).forEach { mins ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onTimeTravel(nowMs - mins * MINUTE_MS) },
+                        label = { Text("−${mins}p", fontSize = 13.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color(0xFF2A2A2A),
+                            labelColor = Cyan
+                        ),
+                        border = null
+                    )
+                }
+            }
+
+            // Tappable day schedule
+            if (programs.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text("Mai műsor", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DimText)
+                Spacer(Modifier.height(4.dp))
+                programs.forEach { program ->
+                    val isFuture = program.start.time > nowMs
+                    val isFocused = program == focusProgram
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isFuture) {
+                                onTimeTravel(program.start.time)
+                            }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = timeFormat.format(program.start),
+                            fontSize = 12.sp,
+                            color = if (isFocused) Cyan else DimText,
+                            modifier = Modifier.width(44.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = program.title,
+                            fontSize = 13.sp,
+                            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
+                            color = when {
+                                isFocused -> Cyan
+                                isFuture -> Color(0xFF555555)
+                                else -> Color.White
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }
