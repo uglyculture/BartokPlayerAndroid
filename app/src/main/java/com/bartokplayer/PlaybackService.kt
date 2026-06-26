@@ -20,9 +20,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import java.io.File
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -72,12 +75,16 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var inRetryState = false
     private var consecutiveRetryFailures = 0
 
-    // --- Time-travel (AOD) state ---
-    private enum class PlaybackMode { LIVE, TIME_TRAVEL }
+    // --- Playback source state ---
+    // LIVE/BUFFER_PAST read from the local DVR ring (LiveBuffer); ARCHIVE streams the AOD CDN.
+    private enum class PlaybackMode { LIVE, BUFFER_PAST, ARCHIVE }
     @Volatile private var playbackMode = PlaybackMode.LIVE
-    // Absolute epoch time (ms) of the currently-loaded AOD file's position 0.
+    private fun isBufferMode() = playbackMode == PlaybackMode.LIVE || playbackMode == PlaybackMode.BUFFER_PAST
+    // Absolute epoch time (ms) of the currently-loaded source's position 0.
     private var windowStartMs = 0L
     private var liveEdgeRunnable: Runnable? = null
+
+    private var liveBuffer: LiveBuffer? = null
 
     // Live-edge extension tuning (TIME_TRAVEL only).
     private val liveEdgeCheckMs = 15_000L       // poll cadence for "near end of file?"
@@ -110,7 +117,14 @@ class PlaybackService : MediaSessionService() {
 
         adaptiveLoadControl = AdaptiveLoadControl()
 
+        // Single live downloader feeding a local ring; ExoPlayer reads it via livebuffer:// URIs.
+        // Archive (https) media items fall through to the HTTP source.
+        // filesDir (not cacheDir, which the OS can evict out from under a running recorder).
+        liveBuffer = LiveBuffer(File(filesDir, "live_buffer.ring"), streamUrls)
+        val dataSourceFactory = DvrDataSourceFactory(liveBuffer!!, DefaultHttpDataSource.Factory())
+
         val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setLoadControl(adaptiveLoadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -137,17 +151,15 @@ class PlaybackService : MediaSessionService() {
                     DebugLogger.w("  Ignoring error: playWhenReady=false")
                     return
                 }
-                if (playbackMode == PlaybackMode.TIME_TRAVEL) {
-                    DebugLogger.i("  AOD error — recovering at playhead (not racing live)")
+                if (playbackMode == PlaybackMode.ARCHIVE) {
+                    DebugLogger.i("  AOD error — recovering at playhead")
                     recoverAod(player)
                     return
                 }
-                if (streamUrls.isEmpty()) {
-                    DebugLogger.w("  Ignoring error: no stream URLs")
-                    return
-                }
-                DebugLogger.i("  Triggering restartWithRace due to player error")
-                restartWithRace(player)
+                // Buffer mode: local ring reads shouldn't network-error; re-open at the playhead
+                // (the recorder owns live reconnects).
+                DebugLogger.i("  Buffer error — re-opening at playhead")
+                recoverBuffer(player)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -178,11 +190,14 @@ class PlaybackService : MediaSessionService() {
                         scheduleStabilityReset()
                     }
                     Player.STATE_ENDED -> {
-                        if (playbackMode == PlaybackMode.TIME_TRAVEL) {
+                        if (playbackMode == PlaybackMode.ARCHIVE) {
                             DebugLogger.i("  AOD reached end of window — extending at live edge")
                             extendAtLiveEdge(player)
                         } else {
-                            DebugLogger.w("  Playback ENDED (live stream should not end)")
+                            // Ring reads block at the tail, so this only happens if the recorder went
+                            // away. Re-open at the playhead.
+                            DebugLogger.w("  Buffer ENDED unexpectedly — re-opening at playhead")
+                            recoverBuffer(player)
                         }
                     }
                     Player.STATE_IDLE -> {
@@ -200,9 +215,13 @@ class PlaybackService : MediaSessionService() {
                     adaptiveLoadControl.resetBuffer()
                     cancelBufferingTimeout()
                     cancelStabilityReset()
+                    cancelLiveEdgeExtension()
                     inRetryState = false
                     consecutiveRetryFailures = 0
                     retryStartTime = 0L
+                    // Stop downloading the live stream while paused/stopped (saves bandwidth);
+                    // it restarts on the next play.
+                    if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) liveBuffer?.stop()
                 }
             }
 
@@ -227,10 +246,7 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
-        if (streamUrls.isNotEmpty()) {
-            player.setMediaItem(createMediaItem(streamUrls[0]))
-            DebugLogger.i("Initial media item set: ${streamUrls[0]}")
-        }
+        // No initial media item: live now plays from the local ring, set up on the first GO_LIVE.
 
         val intent = packageManager.getLaunchIntentForPackage(packageName)
         val pendingIntent = PendingIntent.getActivity(
@@ -260,6 +276,7 @@ class PlaybackService : MediaSessionService() {
         raceJob?.cancel()
         serviceScope.cancel()
         unregisterNetworkCallback()
+        liveBuffer?.stop()
         mediaSession?.run {
             player.release()
             release()
@@ -420,10 +437,16 @@ class PlaybackService : MediaSessionService() {
                     scheduleBufferingCheck(player)
                 } else {
                     DebugLogger.w("  Buffering stalled: only +${progress}ms over " +
-                            "${bufferingProgressCheckMs}ms (buffered=${nowBuffered}ms). " +
-                            "Triggering recovery.")
-                    if (playbackMode == PlaybackMode.TIME_TRAVEL) recoverAod(player)
-                    else restartWithRace(player)
+                            "${bufferingProgressCheckMs}ms (buffered=${nowBuffered}ms).")
+                    when (playbackMode) {
+                        PlaybackMode.ARCHIVE -> recoverAod(player)
+                        // Buffer underrun = the recorder is reconnecting; keep waiting rather than
+                        // tearing down, playback resumes when the ring starts filling again.
+                        else -> {
+                            DebugLogger.i("  Buffer underrun — waiting for recorder")
+                            scheduleBufferingCheck(player)
+                        }
+                    }
                 }
             } else {
                 DebugLogger.d("  Buffering check fired but state resolved: " +
@@ -488,6 +511,24 @@ class PlaybackService : MediaSessionService() {
             .build()
     }
 
+    /** Local DVR ring media item (livebuffer:// uri). [startMs] is the wall-clock at position 0. */
+    private fun createBufferMediaItem(uri: android.net.Uri, startMs: Long, isLive: Boolean): MediaItem {
+        return MediaItem.Builder()
+            .setUri(uri)
+            .setMimeType(androidx.media3.common.MimeTypes.AUDIO_MPEG)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("Bartók Rádió")
+                    .setArtist(if (isLive) "Élő adás" else "Visszajátszás")
+                    .setExtras(Bundle().apply {
+                        putBoolean(KEY_IS_LIVE, isLive)
+                        putLong(KEY_WINDOW_START, startMs)
+                    })
+                    .build()
+            )
+            .build()
+    }
+
     /**
      * Time-travel primitive. Loads a fresh AOD mp3 that begins at [targetAbsoluteMs] and ends at
      * "now", anchoring the player's position 0 to that absolute instant. All navigation
@@ -504,7 +545,9 @@ class PlaybackService : MediaSessionService() {
         val url = AodUrl.url(start, end)
         DebugLogger.i("loadAod: start=$start end=$end (window ${(end - start) / 1000}s) url=$url")
 
-        playbackMode = PlaybackMode.TIME_TRAVEL
+        // Keep the live recorder running so the buffer stays warm for an instant return to ÉLŐ.
+        ensureRecorder()
+        playbackMode = PlaybackMode.ARCHIVE
         windowStartMs = start
         cancelBufferingTimeout()
         cancelStabilityReset()
@@ -520,18 +563,55 @@ class PlaybackService : MediaSessionService() {
         scheduleLiveEdgeExtension(player)
     }
 
-    /** Return to the live stream. */
+    private fun ensureRecorder() {
+        liveBuffer?.ensureStarted()
+    }
+
+    /** Play "live" from the local ring (near the write head). */
     private fun goLive(player: Player) {
-        DebugLogger.i("goLive: switching to live stream")
-        playbackMode = PlaybackMode.LIVE
-        windowStartMs = 0L
-        cancelBufferingTimeout()
+        val lb = liveBuffer ?: return
+        ensureRecorder()
         cancelLiveEdgeExtension()
-        retryStartTime = 0L
+        val open = lb.openEdge()
+        DebugLogger.i("goLive: buffer edge uri=${open.uri} start=${open.startMs}")
+        playbackMode = PlaybackMode.LIVE
+        windowStartMs = open.startMs
+        playSource(player, createBufferMediaItem(open.uri, open.startMs, isLive = true))
+    }
+
+    /** Play recent history from the local ring at an absolute time. */
+    private fun playBufferAt(player: Player, targetMs: Long) {
+        val lb = liveBuffer ?: return
+        ensureRecorder()
+        cancelLiveEdgeExtension()
+        val open = lb.openAtTime(targetMs)
+        DebugLogger.i("playBufferAt: target=$targetMs uri=${open.uri} start=${open.startMs}")
+        playbackMode = PlaybackMode.BUFFER_PAST
+        windowStartMs = open.startMs
+        playSource(player, createBufferMediaItem(open.uri, open.startMs, isLive = false))
+    }
+
+    /**
+     * Buffer read error recovery. Returns to the live edge (which restarts/recreates the ring via
+     * ensureRecorder) with a bounded backoff — this also breaks any error loop, since a genuine read
+     * failure would otherwise re-fire on every re-open at the same byte.
+     */
+    private fun recoverBuffer(player: Player) {
+        consecutiveRetryFailures++
+        val backoff = min(1000L * consecutiveRetryFailures, 8000L)
+        DebugLogger.w("recoverBuffer: returning to live edge in ${backoff}ms (failure #$consecutiveRetryFailures)")
+        cancelBufferingTimeout()
+        handler.postDelayed({
+            if (isBufferMode() && player.playWhenReady) goLive(player)
+        }, backoff)
+    }
+
+    private fun playSource(player: Player, item: MediaItem) {
+        cancelBufferingTimeout()
+        raceJob?.cancel()
         inRetryState = false
-        consecutiveRetryFailures = 0
-        if (streamUrls.isEmpty()) return
-        player.setMediaItems(streamUrls.map { createMediaItem(it) })
+        retryStartTime = 0L
+        player.setMediaItem(item)
         player.prepare()
         player.playWhenReady = true
         player.play()
@@ -545,7 +625,7 @@ class PlaybackService : MediaSessionService() {
         DebugLogger.w("recoverAod: re-anchor at $currentAbs in ${backoff}ms (failure #$consecutiveRetryFailures)")
         cancelBufferingTimeout()
         handler.postDelayed({
-            if (playbackMode == PlaybackMode.TIME_TRAVEL && player.playWhenReady) loadAod(player, currentAbs)
+            if (playbackMode == PlaybackMode.ARCHIVE && player.playWhenReady) loadAod(player, currentAbs)
         }, backoff)
     }
 
@@ -555,7 +635,7 @@ class PlaybackService : MediaSessionService() {
      * otherwise we've caught the live edge — wait for the archive to grow and retry.
      */
     private fun extendAtLiveEdge(player: Player) {
-        if (playbackMode != PlaybackMode.TIME_TRAVEL || !player.playWhenReady) return
+        if (playbackMode != PlaybackMode.ARCHIVE || !player.playWhenReady) return
         val now = System.currentTimeMillis()
         val currentAbs = windowStartMs + player.currentPosition.coerceAtLeast(0L)
         val newContent = now - currentAbs
@@ -571,7 +651,7 @@ class PlaybackService : MediaSessionService() {
     private fun scheduleLiveEdgeExtension(player: Player) {
         cancelLiveEdgeExtension()
         liveEdgeRunnable = Runnable {
-            if (playbackMode == PlaybackMode.TIME_TRAVEL && player.playWhenReady) {
+            if (playbackMode == PlaybackMode.ARCHIVE && player.playWhenReady) {
                 val dur = player.duration
                 val pos = player.currentPosition
                 if (dur != C.TIME_UNSET && dur - pos <= liveEdgeThresholdMs) {
@@ -615,7 +695,11 @@ class PlaybackService : MediaSessionService() {
                 CMD_TIME_TRAVEL -> {
                     val startMs = args.getLong(KEY_START_MS, 0L)
                     DebugLogger.i("onCustomCommand: TIME_TRAVEL startMs=$startMs")
-                    if (startMs > 0L) loadAod(player, startMs)
+                    if (startMs > 0L) {
+                        // Recent target inside the local ring → instant timeshift; older → archive.
+                        if (liveBuffer?.hasTime(startMs) == true) playBufferAt(player, startMs)
+                        else loadAod(player, startMs)
+                    }
                 }
                 CMD_GO_LIVE -> {
                     DebugLogger.i("onCustomCommand: GO_LIVE")
@@ -684,8 +768,8 @@ class PlaybackService : MediaSessionService() {
      * up overlapping restarts.
      */
     private fun triggerResumeIfRetrying(reason: String) {
-        // Only the live stream uses the race-based reconnect; AOD recovers via recoverAod.
-        if (playbackMode == PlaybackMode.TIME_TRAVEL) return
+        // Live reconnects are now owned by the LiveBuffer recorder, and AOD recovers via recoverAod;
+        // the legacy race only runs if inRetryState was set (it no longer is for playback).
         if (!inRetryState || raceJob?.isActive == true) return
         handler.post {
             val p = mediaSession?.player ?: return@post
