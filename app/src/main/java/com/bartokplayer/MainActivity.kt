@@ -21,8 +21,12 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -863,14 +867,24 @@ fun BartokPlayerScreen(
 
             Spacer(Modifier.height(32.dp))
 
-            // Current program
-            if (currentProgram != null) {
-                ProgramCard(label = "Most", program = currentProgram, accentColor = YellowAccent)
+            // When time-shifted, show the program at the playhead (what's actually playing), not the
+            // live program. Live → the schedule's current/next.
+            val playingProgram = if (isLive) currentProgram
+                else ProgramSchedule.programAt(programs, playheadMs)
+            val playingNext = if (isLive) nextProgram
+                else playingProgram?.let { cur -> programs.firstOrNull { it.start >= cur.end } }
+
+            if (playingProgram != null) {
+                ProgramCard(
+                    label = if (isLive) "Most" else "Most szól",
+                    program = playingProgram,
+                    accentColor = YellowAccent
+                )
             }
 
-            if (nextProgram != null) {
+            if (playingNext != null) {
                 Spacer(Modifier.height(12.dp))
-                ProgramCard(label = "Következő", program = nextProgram, accentColor = DimText)
+                ProgramCard(label = "Következő", program = playingNext, accentColor = DimText)
             }
 
             Spacer(Modifier.height(24.dp))
@@ -993,23 +1007,39 @@ fun TimeTravelPanel(
                 Spacer(Modifier.height(4.dp))
                 // While dragging, follow the finger locally; only jump (reload AOD) on release.
                 var dragValue by remember { mutableStateOf<Float?>(null) }
-                Slider(
-                    value = dragValue ?: fraction,
-                    onValueChange = { dragValue = it },
-                    onValueChangeFinished = {
-                        dragValue?.let { f ->
-                            val capped = f.coerceAtMost(playableFraction)
-                            onTimeTravel(progStart + (capped * span).toLong())
-                        }
-                        dragValue = null
-                    },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Cyan,
-                        activeTrackColor = Cyan,
-                        inactiveTrackColor = Color(0xFF333333)
+                BoxWithConstraints {
+                    Slider(
+                        value = dragValue ?: fraction,
+                        onValueChange = { dragValue = it },
+                        onValueChangeFinished = {
+                            dragValue?.let { f ->
+                                val capped = f.coerceAtMost(playableFraction)
+                                onTimeTravel(progStart + (capped * span).toLong())
+                            }
+                            dragValue = null
+                        },
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Cyan,
+                            activeTrackColor = Cyan,
+                            inactiveTrackColor = Color(0xFF333333)
+                        )
                     )
-                )
+                    // While shifted, mark where "live now" sits in this program so the gap to live
+                    // is visible. (At the live edge the thumb already sits here, so only show it shifted.)
+                    if (!isLive) {
+                        val thumbRadius = 10.dp
+                        val markerX = thumbRadius + (maxWidth - thumbRadius * 2) * playableFraction
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .offset(x = markerX - 1.dp)
+                                .width(2.dp)
+                                .height(18.dp)
+                                .background(GreenAccent)
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
