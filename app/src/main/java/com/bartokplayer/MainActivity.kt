@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,6 +61,8 @@ import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -146,6 +149,7 @@ class MainActivity : ComponentActivity() {
                 val scheduleCache = remember { androidx.compose.runtime.mutableStateMapOf<String, List<ProgramInfo>>() }
                 var playPrograms by remember { mutableStateOf<List<ProgramInfo>>(emptyList()) }
                 var listDayOffset by remember { mutableIntStateOf(0) }
+                var favorites by remember { mutableStateOf(FavoritesStore.load(prefs)) }
                 // Time-travel (AOD) state, mirrored from the service via MediaMetadata extras.
                 var isLive by remember { mutableStateOf(true) }
                 var windowStartMs by remember { mutableLongStateOf(0L) }
@@ -544,6 +548,20 @@ class MainActivity : ComponentActivity() {
                     onGoLive = {
                         isLive = true
                         sendGoLive()
+                    },
+                    favorites = favorites,
+                    isFavorite = { program -> favorites.any { it.startMs == program.start.time } },
+                    onToggleFavorite = { program ->
+                        favorites = if (favorites.any { it.startMs == program.start.time }) {
+                            favorites.filterNot { it.startMs == program.start.time }
+                        } else {
+                            favorites + Favorite(program.title, program.start.time, program.end.time)
+                        }.sortedByDescending { it.startMs }
+                        FavoritesStore.save(prefs, favorites)
+                    },
+                    onRemoveFavorite = { fav ->
+                        favorites = favorites.filterNot { it.startMs == fav.startMs }
+                        FavoritesStore.save(prefs, favorites)
                     }
                 )
             }
@@ -722,9 +740,23 @@ fun BartokPlayerScreen(
     getDayLabel: (Int) -> String,
     onDayChange: (Int) -> Unit,
     onTimeTravel: (Long) -> Unit,
-    onGoLive: () -> Unit
+    onGoLive: () -> Unit,
+    favorites: List<Favorite>,
+    isFavorite: (ProgramInfo) -> Boolean,
+    onToggleFavorite: (ProgramInfo) -> Unit,
+    onRemoveFavorite: (Favorite) -> Unit
 ) {
     var showSettings by remember { mutableStateOf(false) }
+    var showFavorites by remember { mutableStateOf(false) }
+
+    if (showFavorites) {
+        FavoritesDialog(
+            favorites = favorites,
+            onPlay = { fav -> showFavorites = false; onTimeTravel(fav.startMs) },
+            onRemove = onRemoveFavorite,
+            onDismiss = { showFavorites = false }
+        )
+    }
 
     if (showSettings) {
         SettingsDialog(
@@ -758,15 +790,28 @@ fun BartokPlayerScreen(
                 color = Cyan
             )
 
-            // Settings gear
+            // Favorites + settings
             Spacer(Modifier.height(8.dp))
-            IconButton(onClick = { showSettings = true }, modifier = Modifier.size(32.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = "Settings",
-                    tint = DimText,
-                    modifier = Modifier.size(20.dp)
-                )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { showFavorites = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = "Kedvencek",
+                        tint = if (favorites.isEmpty()) DimText else YellowAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = { showSettings = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Settings",
+                        tint = DimText,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             Spacer(Modifier.height(24.dp))
@@ -938,7 +983,9 @@ fun BartokPlayerScreen(
                 ProgramCard(
                     label = if (isLive) "Most" else "Most szól",
                     program = playingProgram,
-                    accentColor = YellowAccent
+                    accentColor = YellowAccent,
+                    isFavorite = isFavorite(playingProgram),
+                    onToggleFavorite = { onToggleFavorite(playingProgram) }
                 )
             }
 
@@ -954,7 +1001,9 @@ fun BartokPlayerScreen(
                 getDayLabel = getDayLabel,
                 onDayChange = onDayChange,
                 onTimeTravel = onTimeTravel,
-                onGoLive = onGoLive
+                onGoLive = onGoLive,
+                isFavorite = isFavorite,
+                onToggleFavorite = onToggleFavorite
             )
 
             Spacer(Modifier.height(24.dp))
@@ -980,7 +1029,9 @@ fun TimeTravelPanel(
     getDayLabel: (Int) -> String,
     onDayChange: (Int) -> Unit,
     onTimeTravel: (Long) -> Unit,
-    onGoLive: () -> Unit
+    onGoLive: () -> Unit,
+    isFavorite: (ProgramInfo) -> Boolean,
+    onToggleFavorite: (ProgramInfo) -> Unit
 ) {
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     // The instant we treat as "where the user is": live → now, otherwise the AOD playhead.
@@ -1220,7 +1271,18 @@ fun TimeTravelPanel(
                                             else -> Color.White
                                         },
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    val starred = isFavorite(program)
+                                    Icon(
+                                        imageVector = if (starred) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                        contentDescription = if (starred) "Eltávolítás a kedvencekből" else "Hozzáadás a kedvencekhez",
+                                        tint = if (starred) YellowAccent else DimText,
+                                        modifier = Modifier
+                                            .padding(start = 8.dp)
+                                            .size(20.dp)
+                                            .clickable { onToggleFavorite(program) }
                                     )
                                 }
                             }
@@ -1411,7 +1473,88 @@ fun BluetoothDevicePickerDialog(
 }
 
 @Composable
-fun ProgramCard(label: String, program: ProgramInfo, accentColor: Color, showDescription: Boolean = true) {
+fun FavoritesDialog(
+    favorites: List<Favorite>,
+    onPlay: (Favorite) -> Unit,
+    onRemove: (Favorite) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val fmt = remember { SimpleDateFormat("MMM d. HH:mm", Locale("hu")) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Kedvencek") },
+        text = {
+            if (favorites.isEmpty()) {
+                Text(
+                    "Még nincs csillagozott műsor.\nCsillagozd meg a műsort a listában vagy a kártyán.",
+                    color = DimText,
+                    fontSize = 14.sp
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    favorites.forEach { fav ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPlay(fav) }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = "Lejátszás",
+                                tint = Cyan,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    fav.title,
+                                    fontSize = 14.sp,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    fmt.format(java.util.Date(fav.startMs)),
+                                    fontSize = 11.sp,
+                                    color = DimText
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = "Eltávolítás a kedvencekből",
+                                tint = YellowAccent,
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .size(20.dp)
+                                    .clickable { onRemove(fav) }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Kész") }
+        },
+        containerColor = CardBackground
+    )
+}
+
+@Composable
+fun ProgramCard(
+    label: String,
+    program: ProgramInfo,
+    accentColor: Color,
+    showDescription: Boolean = true,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null
+) {
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
     Card(
@@ -1430,8 +1573,19 @@ fun ProgramCard(label: String, program: ProgramInfo, accentColor: Color, showDes
                 Text(
                     text = "${timeFormat.format(program.start)} – ${timeFormat.format(program.end)}",
                     fontSize = 12.sp,
-                    color = DimText
+                    color = DimText,
+                    modifier = Modifier.weight(1f)
                 )
+                if (onToggleFavorite != null) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        contentDescription = if (isFavorite) "Eltávolítás a kedvencekből" else "Hozzáadás a kedvencekhez",
+                        tint = if (isFavorite) YellowAccent else DimText,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clickable { onToggleFavorite() }
+                    )
+                }
             }
             Spacer(Modifier.height(4.dp))
             Text(
