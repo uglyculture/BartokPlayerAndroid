@@ -175,6 +175,7 @@ class MainActivity : ComponentActivity() {
                 var sleepTimerExpanded by remember { mutableStateOf(prefs.getBoolean("sleep_timer_visible", true)) }
                 var autoConnectBt by remember { mutableStateOf(prefs.getBoolean("auto_connect_bt", false)) }
                 var autoStartPlay by remember { mutableStateOf(prefs.getBoolean("auto_start_play", false)) }
+                var showListDescriptions by remember { mutableStateOf(prefs.getBoolean("show_list_descriptions", true)) }
                 var showBtPicker by remember { mutableStateOf(false) }
                 // Battery-optimization exemption keeps the background service from being killed
                 // (the logs showed ~daily process restarts). Prompt once, unless already exempt or
@@ -437,6 +438,7 @@ class MainActivity : ComponentActivity() {
                     btDeviceName = btDeviceName,
                     autoConnectBt = autoConnectBt,
                     autoStartPlay = autoStartPlay,
+                    showListDescriptions = showListDescriptions,
                     onAutoConnectBtToggle = { enabled ->
                         autoConnectBt = enabled
                         prefs.edit().putBoolean("auto_connect_bt", enabled).apply()
@@ -444,6 +446,10 @@ class MainActivity : ComponentActivity() {
                     onAutoStartPlayToggle = { enabled ->
                         autoStartPlay = enabled
                         prefs.edit().putBoolean("auto_start_play", enabled).apply()
+                    },
+                    onShowListDescriptionsToggle = { enabled ->
+                        showListDescriptions = enabled
+                        prefs.edit().putBoolean("show_list_descriptions", enabled).apply()
                     },
                     onSleepTimerToggle = {
                         sleepTimerExpanded = !sleepTimerExpanded
@@ -724,8 +730,10 @@ fun BartokPlayerScreen(
     btDeviceName: String?,
     autoConnectBt: Boolean,
     autoStartPlay: Boolean,
+    showListDescriptions: Boolean,
     onAutoConnectBtToggle: (Boolean) -> Unit,
     onAutoStartPlayToggle: (Boolean) -> Unit,
+    onShowListDescriptionsToggle: (Boolean) -> Unit,
     onSleepTimerToggle: () -> Unit,
     onSleepTimer: (Int) -> Unit,
     onConnectBt: () -> Unit,
@@ -763,8 +771,10 @@ fun BartokPlayerScreen(
             autoStartPlay = autoStartPlay,
             autoConnectBt = autoConnectBt,
             btDeviceName = btDeviceName,
+            showListDescriptions = showListDescriptions,
             onAutoStartPlayToggle = onAutoStartPlayToggle,
             onAutoConnectBtToggle = onAutoConnectBtToggle,
+            onShowListDescriptionsToggle = onShowListDescriptionsToggle,
             onChangeBtDevice = onChangeBtDevice,
             onDismiss = { showSettings = false }
         )
@@ -1003,7 +1013,8 @@ fun BartokPlayerScreen(
                 onTimeTravel = onTimeTravel,
                 onGoLive = onGoLive,
                 isFavorite = isFavorite,
-                onToggleFavorite = onToggleFavorite
+                onToggleFavorite = onToggleFavorite,
+                showDescriptions = showListDescriptions
             )
 
             Spacer(Modifier.height(24.dp))
@@ -1031,7 +1042,8 @@ fun TimeTravelPanel(
     onTimeTravel: (Long) -> Unit,
     onGoLive: () -> Unit,
     isFavorite: (ProgramInfo) -> Boolean,
-    onToggleFavorite: (ProgramInfo) -> Unit
+    onToggleFavorite: (ProgramInfo) -> Unit,
+    showDescriptions: Boolean
 ) {
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     // The instant we treat as "where the user is": live → now, otherwise the AOD playhead.
@@ -1279,7 +1291,7 @@ fun TimeTravelPanel(
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (program.description.isNotBlank()) {
+                                        if (showDescriptions && program.description.isNotBlank()) {
                                             Text(
                                                 text = program.description,
                                                 fontSize = 11.sp,
@@ -1316,8 +1328,10 @@ fun SettingsDialog(
     autoStartPlay: Boolean,
     autoConnectBt: Boolean,
     btDeviceName: String?,
+    showListDescriptions: Boolean,
     onAutoStartPlayToggle: (Boolean) -> Unit,
     onAutoConnectBtToggle: (Boolean) -> Unit,
+    onShowListDescriptionsToggle: (Boolean) -> Unit,
     onChangeBtDevice: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1339,6 +1353,29 @@ fun SettingsDialog(
                     Switch(
                         checked = autoStartPlay,
                         onCheckedChange = onAutoStartPlayToggle,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Cyan,
+                            checkedTrackColor = Cyan.copy(alpha = 0.3f),
+                            uncheckedThumbColor = DimText,
+                            uncheckedTrackColor = CardBackground
+                        )
+                    )
+                }
+
+                // Program descriptions in the day list
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Műsorleírások", fontSize = 15.sp, color = Color.White)
+                        Text("Leírás a napi műsorlistában", fontSize = 12.sp, color = DimText)
+                    }
+                    Switch(
+                        checked = showListDescriptions,
+                        onCheckedChange = onShowListDescriptionsToggle,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Cyan,
                             checkedTrackColor = Cyan.copy(alpha = 0.3f),
