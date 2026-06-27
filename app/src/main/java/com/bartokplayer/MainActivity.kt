@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1445,11 +1446,16 @@ fun ProgramCard(label: String, program: ProgramInfo, accentColor: Color, showDes
                 // Format numbered items onto new lines (same as Windows version)
                 val formatted = program.description
                     .replace(Regex(",\\s+(\\d+\\.\\s+\\S)"), "\n$1")
+                // Cap the height so long descriptions don't shove the schedule list up/down when you
+                // jump between archive programs; scroll within the box to read the rest.
                 Text(
                     text = formatted,
                     fontSize = 13.sp,
                     color = DimText,
-                    lineHeight = 18.sp
+                    lineHeight = 18.sp,
+                    modifier = Modifier
+                        .heightIn(max = 150.dp)
+                        .verticalScroll(rememberScrollState())
                 )
             }
         }
