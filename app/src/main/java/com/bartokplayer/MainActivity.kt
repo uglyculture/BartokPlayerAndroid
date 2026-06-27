@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -173,7 +174,8 @@ class MainActivity : ComponentActivity() {
                 // Persisted state
                 var btDeviceName by remember { mutableStateOf(prefs.getString("bt_device_name", null)) }
                 var btDeviceAddress by remember { mutableStateOf(prefs.getString("bt_device_address", null)) }
-                var sleepTimerExpanded by remember { mutableStateOf(prefs.getBoolean("sleep_timer_visible", true)) }
+                // Collapsed by default (moon only); expanding is transient per session.
+                var sleepTimerExpanded by remember { mutableStateOf(false) }
                 var autoConnectBt by remember { mutableStateOf(prefs.getBoolean("auto_connect_bt", false)) }
                 var autoStartPlay by remember { mutableStateOf(prefs.getBoolean("auto_start_play", false)) }
                 var showListDescriptions by remember { mutableStateOf(prefs.getBoolean("show_list_descriptions", true)) }
@@ -452,10 +454,7 @@ class MainActivity : ComponentActivity() {
                         showListDescriptions = enabled
                         prefs.edit().putBoolean("show_list_descriptions", enabled).apply()
                     },
-                    onSleepTimerToggle = {
-                        sleepTimerExpanded = !sleepTimerExpanded
-                        prefs.edit().putBoolean("sleep_timer_visible", sleepTimerExpanded).apply()
-                    },
+                    onSleepTimerToggle = { sleepTimerExpanded = !sleepTimerExpanded },
                     onSleepTimer = { minutes ->
                         val controller = mediaController ?: return@BartokPlayerScreen
                         if (minutes == 0) {
@@ -865,100 +864,71 @@ fun BartokPlayerScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Bluetooth connect button
+            // Secondary controls: Bluetooth + sleep-timer moon in one row.
             val btButtonColor = when {
                 btConnected -> GreenAccent
                 btConnecting -> YellowAccent
                 else -> Cyan
             }
-            Button(
-                onClick = onConnectBt,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CardBackground,
-                    contentColor = btButtonColor
-                )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (btDeviceName != null) Icons.Filled.BluetoothAudio else Icons.Filled.Bluetooth,
-                    contentDescription = "Connect Bluetooth",
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(btDeviceName ?: "Bluetooth", fontSize = 14.sp)
-            }
-
-            if (btDeviceName != null) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = when {
-                        btConnected -> "Csatlakozva"
-                        btConnecting -> "Csatlakozás..."
-                        else -> "Nincs csatlakozva"
-                    },
-                    fontSize = 12.sp,
-                    color = when {
-                        btConnected -> GreenAccent
-                        btConnecting -> YellowAccent
-                        else -> DimText
-                    }
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Sleep timer
-            if (sleepTimerSeconds > 0) {
-                // Active timer display — always visible regardless of expanded state
-                val mins = sleepTimerSeconds / 60
-                val secs = sleepTimerSeconds % 60
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                Button(
+                    onClick = onConnectBt,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CardBackground,
+                        contentColor = btButtonColor
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Bedtime,
-                        contentDescription = null,
-                        tint = YellowAccent,
+                        imageVector = if (btDeviceName != null) Icons.Filled.BluetoothAudio else Icons.Filled.Bluetooth,
+                        contentDescription = "Connect Bluetooth",
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
+                    Text(btDeviceName ?: "Bluetooth", fontSize = 14.sp)
+                }
+                FilledIconButton(
+                    onClick = onSleepTimerToggle,
+                    modifier = Modifier.size(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = CardBackground,
+                        contentColor = if (sleepTimerSeconds > 0 || sleepTimerExpanded) YellowAccent else DimText
+                    )
+                ) {
+                    Icon(Icons.Filled.Bedtime, contentDescription = "Alvásidőzítő", modifier = Modifier.size(20.dp))
+                }
+            }
+
+            // Sleep-timer detail: active countdown, or the minute options when expanded.
+            if (sleepTimerSeconds > 0) {
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = String.format(Locale.US, "%d:%02d", mins, secs),
-                        fontSize = 18.sp,
+                        text = String.format(Locale.US, "%d:%02d", sleepTimerSeconds / 60, sleepTimerSeconds % 60),
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Medium,
                         color = YellowAccent
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(10.dp))
                     FilledIconButton(
                         onClick = { onSleepTimer(0) },
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(26.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = Color(0xFF333333),
                             contentColor = DimText
                         )
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Cancel timer",
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Icon(Icons.Filled.Close, contentDescription = "Időzítő törlése", modifier = Modifier.size(15.dp))
                     }
                 }
             } else if (sleepTimerExpanded) {
-                // Timer options — expanded
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Bedtime,
-                        contentDescription = "Collapse sleep timer",
-                        tint = DimText,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clickable { onSleepTimerToggle() }
-                    )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(5, 10, 15, 20, 30).forEach { mins ->
                         FilterChip(
                             selected = false,
@@ -972,19 +942,9 @@ fun BartokPlayerScreen(
                         )
                     }
                 }
-            } else {
-                // Collapsed — just the icon
-                Icon(
-                    imageVector = Icons.Filled.Bedtime,
-                    contentDescription = "Expand sleep timer",
-                    tint = DimText,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clickable { onSleepTimerToggle() }
-                )
             }
 
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(18.dp))
 
             // When time-shifted, show the program at the playhead (what's actually playing), not the
             // live program. Live → the schedule's current/next.
