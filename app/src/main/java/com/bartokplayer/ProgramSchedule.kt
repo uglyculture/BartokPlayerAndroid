@@ -44,9 +44,12 @@ object ProgramSchedule {
         return null
     }
 
-    suspend fun fetch(): ScheduleInfo = withContext(Dispatchers.IO) {
+    suspend fun fetch(date: Date = Date()): ScheduleInfo = withContext(Dispatchers.IO) {
         try {
-            val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            // Use Budapest calendar day so it matches the broadcaster's schedule day.
+            val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                .apply { timeZone = java.util.TimeZone.getTimeZone("Europe/Budapest") }
+                .format(date)
             val url = URL(String.format(SCHEDULE_URL, dateStr))
             val conn = url.openConnection() as HttpURLConnection
             conn.connectTimeout = 15000
