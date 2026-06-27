@@ -100,6 +100,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -791,36 +792,33 @@ fun BartokPlayerScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(4.dp))
-
-            // Title
-            Text(
-                text = "Bartók Rádió",
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                color = Cyan
-            )
-
-            // Favorites + settings
-            Spacer(Modifier.height(2.dp))
+            // Top bar: favorites (left corner), title (center), settings (right corner)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { showFavorites = true }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = { showFavorites = true }, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Star,
                         contentDescription = "Kedvencek",
                         tint = if (favorites.isEmpty()) DimText else YellowAccent,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-                IconButton(onClick = { showSettings = true }, modifier = Modifier.size(32.dp)) {
+                Text(
+                    text = "Bartók Rádió",
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Cyan,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { showSettings = true }, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Settings,
                         contentDescription = "Settings",
                         tint = DimText,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
