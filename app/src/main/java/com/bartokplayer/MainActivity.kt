@@ -1061,6 +1061,11 @@ fun TimeTravelPanel(
                         Text("ÉLŐ", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GreenAccent)
                     }
                 } else {
+                    // The "behind live" counter only makes sense while shifted within the program
+                    // that is airing now; for an older program it's a huge, meaningless number, so
+                    // just show "Visszajátszás".
+                    val onCurrentProgram = focusProgram != null &&
+                        nowMs >= focusProgram.start.time && nowMs < focusProgram.end.time
                     val behind = ((nowMs - playheadMs).coerceAtLeast(0L) / 1000L)
                     val behindText = if (behind >= 3600L) {
                         String.format(Locale.US, "−%d:%02d:%02d", behind / 3600, (behind % 3600) / 60, behind % 60)
@@ -1076,7 +1081,7 @@ fun TimeTravelPanel(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Visszajátszás $behindText",
+                            text = if (onCurrentProgram) "Visszajátszás $behindText" else "Visszajátszás",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             color = YellowAccent
@@ -1252,7 +1257,7 @@ fun TimeTravelPanel(
                                             onTimeTravel(program.start.time)
                                         }
                                         .padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.Top
                                 ) {
                                     Text(
                                         text = timeFormat.format(program.start),
@@ -1261,19 +1266,31 @@ fun TimeTravelPanel(
                                         modifier = Modifier.width(44.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = program.title,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
-                                        color = when {
-                                            isFocused -> Cyan
-                                            isFuture -> Color(0xFF555555)
-                                            else -> Color.White
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = program.title,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
+                                            color = when {
+                                                isFocused -> Cyan
+                                                isFuture -> Color(0xFF555555)
+                                                else -> Color.White
+                                            },
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (program.description.isNotBlank()) {
+                                            Text(
+                                                text = program.description,
+                                                fontSize = 11.sp,
+                                                color = if (isFuture) Color(0xFF555555) else DimText,
+                                                lineHeight = 14.sp,
+                                                maxLines = 4,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(top = 2.dp)
+                                            )
+                                        }
+                                    }
                                     val starred = isFavorite(program)
                                     Icon(
                                         imageVector = if (starred) Icons.Filled.Star else Icons.Filled.StarBorder,
