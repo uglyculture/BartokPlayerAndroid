@@ -120,7 +120,11 @@ class PlaybackService : MediaSessionService() {
         // Single live downloader feeding a local ring; ExoPlayer reads it via livebuffer:// URIs.
         // Archive (https) media items fall through to the HTTP source.
         // filesDir (not cacheDir, which the OS can evict out from under a running recorder).
-        liveBuffer = LiveBuffer(File(filesDir, "live_buffer.ring"), streamUrls)
+        // MP3-only: the ring assumes one CBR MP3 format (for byte↔time mapping and MP3's
+        // self-syncing seek). Recording the OGG fallback into it produced an unplayable ring.
+        val bufferUrls = streamUrls.filter { it.contains(".mp3", ignoreCase = true) }
+            .ifEmpty { streamUrls }
+        liveBuffer = LiveBuffer(File(filesDir, "live_buffer.ring"), bufferUrls)
         val dataSourceFactory = DvrDataSourceFactory(liveBuffer!!, DefaultHttpDataSource.Factory())
 
         val player = ExoPlayer.Builder(this)
@@ -598,6 +602,13 @@ class PlaybackService : MediaSessionService() {
      */
     private fun recoverBuffer(player: Player) {
         consecutiveRetryFailures++
+        // Repeated buffer failures mean the ring itself is bad (e.g. an incompatible stream got
+        // recorded into it). Reset the recorder so the next goLive rebuilds a clean ring instead of
+        // re-opening the same corrupt one forever.
+        if (consecutiveRetryFailures >= 3) {
+            DebugLogger.w("recoverBuffer: ${consecutiveRetryFailures} failures — resetting recorder/ring")
+            liveBuffer?.stop()
+        }
         val backoff = min(1000L * consecutiveRetryFailures, 8000L)
         DebugLogger.w("recoverBuffer: returning to live edge in ${backoff}ms (failure #$consecutiveRetryFailures)")
         cancelBufferingTimeout()
