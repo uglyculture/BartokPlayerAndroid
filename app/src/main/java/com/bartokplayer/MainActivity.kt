@@ -21,6 +21,12 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -140,7 +146,6 @@ class MainActivity : ComponentActivity() {
                 val scheduleCache = remember { androidx.compose.runtime.mutableStateMapOf<String, List<ProgramInfo>>() }
                 var playPrograms by remember { mutableStateOf<List<ProgramInfo>>(emptyList()) }
                 var listDayOffset by remember { mutableIntStateOf(0) }
-                var listPrograms by remember { mutableStateOf<List<ProgramInfo>>(emptyList()) }
                 // Time-travel (AOD) state, mirrored from the service via MediaMetadata extras.
                 var isLive by remember { mutableStateOf(true) }
                 var windowStartMs by remember { mutableLongStateOf(0L) }
@@ -262,16 +267,28 @@ class MainActivity : ComponentActivity() {
                     playPrograms = programsForDay(if (isLive) System.currentTimeMillis() else playheadMs)
                 }
 
-                // Programs for the day shown in the swipeable list.
+                // Populate the cache for the shown day and prefetch its neighbours so swiping animates
+                // with content already loaded.
+                fun dayMsFor(off: Int) = System.currentTimeMillis() + off.toLong() * 86_400_000L
                 LaunchedEffect(listDayOffset) {
-                    listPrograms = programsForDay(System.currentTimeMillis() + listDayOffset.toLong() * 86_400_000L)
+                    programsForDay(dayMsFor(listDayOffset))
+                    programsForDay(dayMsFor(listDayOffset + 1))
+                    programsForDay(dayMsFor(listDayOffset - 1))
                 }
-                val listDayLabel = when (listDayOffset) {
-                    0 -> "Ma"
-                    -1 -> "Tegnap"
-                    1 -> "Holnap"
-                    else -> SimpleDateFormat("MMM d.", Locale("hu")).apply { timeZone = budapestTz }
-                        .format(java.util.Date(System.currentTimeMillis() + listDayOffset.toLong() * 86_400_000L))
+                val getDayPrograms: (Int) -> List<ProgramInfo> = { off ->
+                    scheduleCache[dayKey(dayMsFor(off))] ?: emptyList()
+                }
+                val getDayLabel: (Int) -> String = { off ->
+                    val ms = dayMsFor(off)
+                    val weekday = SimpleDateFormat("EEEE", Locale("hu")).apply { timeZone = budapestTz }
+                        .format(java.util.Date(ms)).replaceFirstChar { it.uppercase() }
+                    when (off) {
+                        0 -> "Ma · $weekday"
+                        -1 -> "Tegnap · $weekday"
+                        1 -> "Holnap · $weekday"
+                        else -> "$weekday · " + SimpleDateFormat("MMM d.", Locale("hu"))
+                            .apply { timeZone = budapestTz }.format(java.util.Date(ms))
+                    }
                 }
 
                 // Tick wall-clock + AOD playhead. Media3 doesn't push continuous position updates,
@@ -511,8 +528,9 @@ class MainActivity : ComponentActivity() {
                     playheadMs = playheadMs,
                     nowMs = nowMs,
                     playPrograms = playPrograms,
-                    listPrograms = listPrograms,
-                    listDayLabel = listDayLabel,
+                    listDayOffset = listDayOffset,
+                    getDayPrograms = getDayPrograms,
+                    getDayLabel = getDayLabel,
                     onDayChange = { delta -> listDayOffset = (listDayOffset + delta).coerceIn(-185, 14) },
                     onTimeTravel = { startMs ->
                         // Optimistic UI update: MediaMetadata.equals() ignores the extras bundle, so
@@ -699,8 +717,9 @@ fun BartokPlayerScreen(
     playheadMs: Long,
     nowMs: Long,
     playPrograms: List<ProgramInfo>,
-    listPrograms: List<ProgramInfo>,
-    listDayLabel: String,
+    listDayOffset: Int,
+    getDayPrograms: (Int) -> List<ProgramInfo>,
+    getDayLabel: (Int) -> String,
     onDayChange: (Int) -> Unit,
     onTimeTravel: (Long) -> Unit,
     onGoLive: () -> Unit
@@ -914,8 +933,6 @@ fun BartokPlayerScreen(
             // live program. Live → the schedule's current/next.
             val playingProgram = if (isLive) currentProgram
                 else ProgramSchedule.programAt(playPrograms, playheadMs)
-            val playingNext = if (isLive) nextProgram
-                else playingProgram?.let { cur -> playPrograms.firstOrNull { it.start >= cur.end } }
 
             if (playingProgram != null) {
                 ProgramCard(
@@ -925,11 +942,6 @@ fun BartokPlayerScreen(
                 )
             }
 
-            if (playingNext != null) {
-                Spacer(Modifier.height(12.dp))
-                ProgramCard(label = "Következő", program = playingNext, accentColor = DimText, showDescription = false)
-            }
-
             Spacer(Modifier.height(24.dp))
 
             TimeTravelPanel(
@@ -937,8 +949,9 @@ fun BartokPlayerScreen(
                 playheadMs = playheadMs,
                 nowMs = nowMs,
                 playPrograms = playPrograms,
-                listPrograms = listPrograms,
-                listDayLabel = listDayLabel,
+                listDayOffset = listDayOffset,
+                getDayPrograms = getDayPrograms,
+                getDayLabel = getDayLabel,
                 onDayChange = onDayChange,
                 onTimeTravel = onTimeTravel,
                 onGoLive = onGoLive
@@ -962,8 +975,9 @@ fun TimeTravelPanel(
     playheadMs: Long,
     nowMs: Long,
     playPrograms: List<ProgramInfo>,
-    listPrograms: List<ProgramInfo>,
-    listDayLabel: String,
+    listDayOffset: Int,
+    getDayPrograms: (Int) -> List<ProgramInfo>,
+    getDayLabel: (Int) -> String,
     onDayChange: (Int) -> Unit,
     onTimeTravel: (Long) -> Unit,
     onGoLive: () -> Unit
@@ -1148,7 +1162,7 @@ fun TimeTravelPanel(
                         tint = DimText,
                         modifier = Modifier.size(22.dp).clickable { onDayChange(-1) }
                     )
-                    Text("Műsor — $listDayLabel", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DimText)
+                    Text(getDayLabel(listDayOffset), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Icon(
                         imageVector = Icons.Filled.ChevronRight,
                         contentDescription = "Következő nap",
@@ -1157,45 +1171,59 @@ fun TimeTravelPanel(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                if (listPrograms.isEmpty()) {
-                    Text(
-                        "Nincs műsoradat",
-                        fontSize = 12.sp,
-                        color = DimText,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                } else {
-                    listPrograms.forEach { program ->
-                        val isFuture = program.start.time > nowMs
-                        val isFocused = program == focusProgram
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !isFuture) {
-                                    onTimeTravel(program.start.time)
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                // Slide the schedule in/out in the swipe direction so day changes are obvious.
+                AnimatedContent(
+                    targetState = listDayOffset,
+                    transitionSpec = {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally { w -> dir * w } + fadeIn()) togetherWith
+                            (slideOutHorizontally { w -> -dir * w } + fadeOut())
+                    },
+                    label = "daySchedule"
+                ) { offset ->
+                    val dayPrograms = getDayPrograms(offset)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (dayPrograms.isEmpty()) {
                             Text(
-                                text = timeFormat.format(program.start),
+                                "Műsoradat betöltése…",
                                 fontSize = 12.sp,
-                                color = if (isFocused) Cyan else DimText,
-                                modifier = Modifier.width(44.dp)
+                                color = DimText,
+                                modifier = Modifier.padding(vertical = 8.dp)
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = program.title,
-                                fontSize = 13.sp,
-                                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
-                                color = when {
-                                    isFocused -> Cyan
-                                    isFuture -> Color(0xFF555555)
-                                    else -> Color.White
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        } else {
+                            dayPrograms.forEach { program ->
+                                val isFuture = program.start.time > nowMs
+                                val isFocused = program == focusProgram
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !isFuture) {
+                                            onTimeTravel(program.start.time)
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = timeFormat.format(program.start),
+                                        fontSize = 12.sp,
+                                        color = if (isFocused) Cyan else DimText,
+                                        modifier = Modifier.width(44.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = program.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
+                                        color = when {
+                                            isFocused -> Cyan
+                                            isFuture -> Color(0xFF555555)
+                                            else -> Color.White
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
