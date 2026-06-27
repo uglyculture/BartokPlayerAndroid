@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1446,17 +1445,31 @@ fun ProgramCard(label: String, program: ProgramInfo, accentColor: Color, showDes
                 // Format numbered items onto new lines (same as Windows version)
                 val formatted = program.description
                     .replace(Regex(",\\s+(\\d+\\.\\s+\\S)"), "\n$1")
-                // Cap the height so long descriptions don't shove the schedule list up/down when you
-                // jump between archive programs; scroll within the box to read the rest.
+                // Collapsed by default (capped lines) so long descriptions don't shove the schedule
+                // list when jumping between programs; tap to expand to the full text. Resets per
+                // program. onTextLayout tells us whether the toggle is even needed.
+                var expanded by remember(program) { mutableStateOf(false) }
+                var overflowing by remember(program) { mutableStateOf(false) }
                 Text(
                     text = formatted,
                     fontSize = 13.sp,
                     color = DimText,
                     lineHeight = 18.sp,
-                    modifier = Modifier
-                        .heightIn(max = 150.dp)
-                        .verticalScroll(rememberScrollState())
+                    maxLines = if (expanded) Int.MAX_VALUE else 6,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { result -> if (!expanded) overflowing = result.hasVisualOverflow }
                 )
+                if (expanded || overflowing) {
+                    Text(
+                        text = if (expanded) "Kevesebb ▴" else "Teljes leírás ▾",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Cyan,
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .clickable { expanded = !expanded }
+                    )
+                }
             }
         }
     }
