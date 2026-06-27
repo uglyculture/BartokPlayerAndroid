@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -786,22 +787,23 @@ fun BartokPlayerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp)
+                .statusBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 8.dp)
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(48.dp))
+            Spacer(Modifier.height(4.dp))
 
             // Title
             Text(
                 text = "Bartók Rádió",
-                fontSize = 32.sp,
+                fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
                 color = Cyan
             )
 
             // Favorites + settings
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(2.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -824,12 +826,12 @@ fun BartokPlayerScreen(
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(12.dp))
 
             // Play/Stop button
             FilledIconButton(
                 onClick = onPlayStop,
-                modifier = Modifier.size(80.dp),
+                modifier = Modifier.size(68.dp),
                 shape = CircleShape,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = if (isPlaying) Color(0xFF333333) else Cyan,
@@ -839,11 +841,11 @@ fun BartokPlayerScreen(
                 Icon(
                     imageVector = if (isPlaying || isBuffering) Icons.Filled.Stop else Icons.Filled.PlayArrow,
                     contentDescription = if (isPlaying) "Stop" else "Play",
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(34.dp)
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(8.dp))
 
             // Status
             Text(
@@ -861,7 +863,7 @@ fun BartokPlayerScreen(
                 }
             )
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(14.dp))
 
             // Bluetooth connect button
             val btButtonColor = when {
@@ -903,7 +905,7 @@ fun BartokPlayerScreen(
                 )
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(14.dp))
 
             // Sleep timer
             if (sleepTimerSeconds > 0) {
