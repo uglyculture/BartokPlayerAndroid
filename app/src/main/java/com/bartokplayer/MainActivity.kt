@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -543,6 +544,7 @@ class MainActivity : ComponentActivity() {
                     getDayPrograms = getDayPrograms,
                     getDayLabel = getDayLabel,
                     onDayChange = { delta -> listDayOffset = (listDayOffset + delta).coerceIn(-185, 14) },
+                    onJumpToday = { listDayOffset = 0 },
                     onTimeTravel = { startMs ->
                         // Optimistic UI update: MediaMetadata.equals() ignores the extras bundle, so
                         // onMediaMetadataChanged does NOT fire on AOD→AOD jumps (title/artist are
@@ -748,6 +750,7 @@ fun BartokPlayerScreen(
     getDayPrograms: (Int) -> List<ProgramInfo>,
     getDayLabel: (Int) -> String,
     onDayChange: (Int) -> Unit,
+    onJumpToday: () -> Unit,
     onTimeTravel: (Long) -> Unit,
     onGoLive: () -> Unit,
     favorites: List<Favorite>,
@@ -772,10 +775,8 @@ fun BartokPlayerScreen(
             autoStartPlay = autoStartPlay,
             autoConnectBt = autoConnectBt,
             btDeviceName = btDeviceName,
-            showListDescriptions = showListDescriptions,
             onAutoStartPlayToggle = onAutoStartPlayToggle,
             onAutoConnectBtToggle = onAutoConnectBtToggle,
-            onShowListDescriptionsToggle = onShowListDescriptionsToggle,
             onChangeBtDevice = onChangeBtDevice,
             onDismiss = { showSettings = false }
         )
@@ -970,11 +971,13 @@ fun BartokPlayerScreen(
                 getDayPrograms = getDayPrograms,
                 getDayLabel = getDayLabel,
                 onDayChange = onDayChange,
+                onJumpToday = onJumpToday,
                 onTimeTravel = onTimeTravel,
                 onGoLive = onGoLive,
                 isFavorite = isFavorite,
                 onToggleFavorite = onToggleFavorite,
-                showDescriptions = showListDescriptions
+                showDescriptions = showListDescriptions,
+                onToggleDescriptions = onShowListDescriptionsToggle
             )
 
             Spacer(Modifier.height(24.dp))
@@ -999,11 +1002,13 @@ fun TimeTravelPanel(
     getDayPrograms: (Int) -> List<ProgramInfo>,
     getDayLabel: (Int) -> String,
     onDayChange: (Int) -> Unit,
+    onJumpToday: () -> Unit,
     onTimeTravel: (Long) -> Unit,
     onGoLive: () -> Unit,
     isFavorite: (ProgramInfo) -> Boolean,
     onToggleFavorite: (ProgramInfo) -> Unit,
-    showDescriptions: Boolean
+    showDescriptions: Boolean,
+    onToggleDescriptions: (Boolean) -> Unit
 ) {
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     // The instant we treat as "where the user is": live → now, otherwise the AOD playhead.
@@ -1162,8 +1167,29 @@ fun TimeTravelPanel(
                 }
             }
 
-            // Tappable day schedule — swipe (or tap the chevrons) left/right to change the day.
+            // "Show descriptions" toggle — moved here from the Settings menu so it sits right
+            // above the schedule it controls.
             Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleDescriptions(!showDescriptions) },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Műsorleírások", fontSize = 13.sp, color = Color.White)
+                Switch(
+                    checked = showDescriptions,
+                    onCheckedChange = onToggleDescriptions,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Cyan,
+                        checkedTrackColor = Cyan.copy(alpha = 0.4f)
+                    )
+                )
+            }
+
+            // Tappable day schedule — swipe (or tap the chevrons) left/right to change the day.
+            Spacer(Modifier.height(8.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1190,7 +1216,19 @@ fun TimeTravelPanel(
                         tint = DimText,
                         modifier = Modifier.size(22.dp).clickable { onDayChange(-1) }
                     )
-                    Text(getDayLabel(listDayOffset), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(getDayLabel(listDayOffset), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        // Jump straight back to today when viewing another day.
+                        if (listDayOffset != 0) {
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Today,
+                                contentDescription = "Ugrás a mai napra",
+                                tint = Cyan,
+                                modifier = Modifier.size(20.dp).clickable { onJumpToday() }
+                            )
+                        }
+                    }
                     Icon(
                         imageVector = Icons.Filled.ChevronRight,
                         contentDescription = "Következő nap",
@@ -1210,6 +1248,9 @@ fun TimeTravelPanel(
                     label = "daySchedule"
                 ) { offset ->
                     val dayPrograms = getDayPrograms(offset)
+                    // Which program's details are open. Tapping a row toggles it; only one expands at
+                    // a time. Reset whenever the day changes (keyed on offset).
+                    var expandedStart by remember(offset) { mutableStateOf<Long?>(null) }
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (dayPrograms.isEmpty()) {
                             Text(
@@ -1222,57 +1263,100 @@ fun TimeTravelPanel(
                             dayPrograms.forEach { program ->
                                 val isFuture = program.start.time > nowMs
                                 val isFocused = program == focusProgram
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(enabled = !isFuture) {
-                                            onTimeTravel(program.start.time)
-                                        }
-                                        .padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Text(
-                                        text = timeFormat.format(program.start),
-                                        fontSize = 12.sp,
-                                        color = if (isFocused) Cyan else DimText,
-                                        modifier = Modifier.width(44.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
+                                val expanded = expandedStart == program.start.time
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    // Tapping a row only reveals/hides details — it does NOT start playback.
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                expandedStart = if (expanded) null else program.start.time
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
                                         Text(
-                                            text = program.title,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
-                                            color = when {
-                                                isFocused -> Cyan
-                                                isFuture -> Color(0xFF555555)
-                                                else -> Color.White
-                                            },
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = timeFormat.format(program.start),
+                                            fontSize = 12.sp,
+                                            color = if (isFocused) Cyan else DimText,
+                                            modifier = Modifier.width(44.dp)
                                         )
-                                        if (showDescriptions && program.description.isNotBlank()) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = program.description,
-                                                fontSize = 11.sp,
-                                                color = if (isFuture) Color(0xFF555555) else DimText,
-                                                lineHeight = 14.sp,
-                                                maxLines = 4,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(top = 2.dp)
+                                                text = program.title,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
+                                                color = when {
+                                                    isFocused -> Cyan
+                                                    isFuture -> Color(0xFF555555)
+                                                    else -> Color.White
+                                                },
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                            // Collapsed preview (optional, capped). The full text shows
+                                            // in the expanded section below.
+                                            if (showDescriptions && !expanded && program.description.isNotBlank()) {
+                                                Text(
+                                                    text = program.description,
+                                                    fontSize = 11.sp,
+                                                    color = if (isFuture) Color(0xFF555555) else DimText,
+                                                    lineHeight = 14.sp,
+                                                    maxLines = 4,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(top = 2.dp)
+                                                )
+                                            }
                                         }
                                     }
-                                    val starred = isFavorite(program)
-                                    Icon(
-                                        imageVector = if (starred) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                        contentDescription = if (starred) "Eltávolítás a kedvencekből" else "Hozzáadás a kedvencekhez",
-                                        tint = if (starred) YellowAccent else DimText,
-                                        modifier = Modifier
-                                            .padding(start = 8.dp)
-                                            .size(20.dp)
-                                            .clickable { onToggleFavorite(program) }
-                                    )
+                                    // Expanded details: full description + a play button (past only) and
+                                    // a favorite toggle.
+                                    if (expanded) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 52.dp, bottom = 8.dp)
+                                        ) {
+                                            if (program.description.isNotBlank()) {
+                                                Text(
+                                                    text = program.description,
+                                                    fontSize = 12.sp,
+                                                    color = DimText,
+                                                    lineHeight = 16.sp
+                                                )
+                                                Spacer(Modifier.height(8.dp))
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (!isFuture) {
+                                                    Button(
+                                                        onClick = { onTimeTravel(program.start.time) },
+                                                        colors = ButtonDefaults.buttonColors(containerColor = Cyan),
+                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.PlayArrow,
+                                                            contentDescription = null,
+                                                            tint = Color.Black,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Lejátszás", fontSize = 13.sp, color = Color.Black)
+                                                    }
+                                                    Spacer(Modifier.width(12.dp))
+                                                }
+                                                val starred = isFavorite(program)
+                                                Icon(
+                                                    imageVector = if (starred) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                                    contentDescription = if (starred) "Eltávolítás a kedvencekből" else "Hozzáadás a kedvencekhez",
+                                                    tint = if (starred) YellowAccent else DimText,
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clickable { onToggleFavorite(program) }
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1288,10 +1372,8 @@ fun SettingsDialog(
     autoStartPlay: Boolean,
     autoConnectBt: Boolean,
     btDeviceName: String?,
-    showListDescriptions: Boolean,
     onAutoStartPlayToggle: (Boolean) -> Unit,
     onAutoConnectBtToggle: (Boolean) -> Unit,
-    onShowListDescriptionsToggle: (Boolean) -> Unit,
     onChangeBtDevice: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1313,29 +1395,6 @@ fun SettingsDialog(
                     Switch(
                         checked = autoStartPlay,
                         onCheckedChange = onAutoStartPlayToggle,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Cyan,
-                            checkedTrackColor = Cyan.copy(alpha = 0.3f),
-                            uncheckedThumbColor = DimText,
-                            uncheckedTrackColor = CardBackground
-                        )
-                    )
-                }
-
-                // Program descriptions in the day list
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Műsorleírások", fontSize = 15.sp, color = Color.White)
-                        Text("Leírás a napi műsorlistában", fontSize = 12.sp, color = DimText)
-                    }
-                    Switch(
-                        checked = showListDescriptions,
-                        onCheckedChange = onShowListDescriptionsToggle,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Cyan,
                             checkedTrackColor = Cyan.copy(alpha = 0.3f),
@@ -1613,31 +1672,13 @@ fun ProgramCard(
                 // Format numbered items onto new lines (same as Windows version)
                 val formatted = program.description
                     .replace(Regex(",\\s+(\\d+\\.\\s+\\S)"), "\n$1")
-                // Collapsed by default (capped lines) so long descriptions don't shove the schedule
-                // list when jumping between programs; tap to expand to the full text. Resets per
-                // program. onTextLayout tells us whether the toggle is even needed.
-                var expanded by remember(program) { mutableStateOf(false) }
-                var overflowing by remember(program) { mutableStateOf(false) }
+                // The currently-playing program always shows its full description.
                 Text(
                     text = formatted,
                     fontSize = 13.sp,
                     color = DimText,
-                    lineHeight = 18.sp,
-                    maxLines = if (expanded) Int.MAX_VALUE else 6,
-                    overflow = TextOverflow.Ellipsis,
-                    onTextLayout = { result -> if (!expanded) overflowing = result.hasVisualOverflow }
+                    lineHeight = 18.sp
                 )
-                if (expanded || overflowing) {
-                    Text(
-                        text = if (expanded) "Kevesebb ▴" else "Teljes leírás ▾",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Cyan,
-                        modifier = Modifier
-                            .padding(top = 6.dp)
-                            .clickable { expanded = !expanded }
-                    )
-                }
             }
         }
     }
