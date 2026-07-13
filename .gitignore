@@ -15,3 +15,9 @@ local.properties
 captures/
 keystore/
 keystore.properties
+google_play/testers.txt
+
+# JVM crash dumps / scratch
+hs_err_pid*.log
+replay_pid*.log
+temp/

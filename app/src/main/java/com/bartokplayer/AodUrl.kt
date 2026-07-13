@@ -28,4 +28,21 @@ object AodUrl {
         val fmt = formatter()
         return "$BASE/${fmt.format(Date(startMs))}/${fmt.format(Date(endMs))}/mr3.mp3"
     }
+
+    // Matches a shared AOD link anywhere in a blob of text (e.g. a forwarded message).
+    private val URL_REGEX =
+        Regex("""hangtar-cdn\.connectmedia\.hu/(\d{14})/(\d{14})/mr3\.mp3""")
+
+    /**
+     * Extracts the window start (epoch millis) from a shared AOD link found in [text], or null if
+     * there isn't a recognizable one. Timestamps are parsed as Budapest wall-clock (see [formatter]).
+     */
+    fun parseStartMs(text: String): Long? {
+        val match = URL_REGEX.find(text) ?: return null
+        return try {
+            formatter().parse(match.groupValues[1])?.time
+        } catch (_: Exception) {
+            null
+        }
+    }
 }

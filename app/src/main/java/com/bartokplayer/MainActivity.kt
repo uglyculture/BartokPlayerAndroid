@@ -11,6 +11,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -22,6 +23,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -30,6 +32,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,6 +46,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,16 +57,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
@@ -117,9 +126,14 @@ import kotlinx.coroutines.isActive
 import java.text.SimpleDateFormat
 import java.util.Locale
 
+/** A saved point to resume archive (AOD) playback from, restored on the next app launch. */
+data class ArchiveResume(val positionMs: Long, val title: String)
+
 class MainActivity : ComponentActivity() {
 
     private var mediaController: MediaController? = null
+    // A start time (epoch ms) from a shared/opened AOD link, applied once the controller connects.
+    private val pendingDeepLink = mutableStateOf<Long?>(null)
     private var pendingBtAction: (() -> Unit)? = null
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -133,6 +147,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        handleDeepLink(intent)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -159,6 +175,13 @@ class MainActivity : ComponentActivity() {
                 var windowStartMs by remember { mutableLongStateOf(0L) }
                 var playheadMs by remember { mutableLongStateOf(0L) }
                 var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                // Resume-last-archive (#3): loaded once from prefs; a live start clears it, so the
+                // offer only appears when the previous session ended in the archive.
+                var resumeArchive by remember { mutableStateOf(loadArchiveResume(prefs)) }
+                val clearArchiveResume = {
+                    prefs.edit().remove("last_archive_ms").remove("last_archive_title").apply()
+                    resumeArchive = null
+                }
 
                 val budapestTz = remember { java.util.TimeZone.getTimeZone("Europe/Budapest") }
                 fun dayKey(ms: Long): String =
@@ -314,6 +337,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Persist the archive playhead so it can be resumed next launch (#3). Only while
+                // time-shifted; going live clears the saved point (see clearArchiveResume).
+                LaunchedEffect(Unit) {
+                    while (isActive) {
+                        delay(3000L)
+                        if (!isLive && playheadMs > 0L) {
+                            val title = ProgramSchedule.programAt(playPrograms, playheadMs)?.title ?: ""
+                            prefs.edit()
+                                .putLong("last_archive_ms", playheadMs)
+                                .putString("last_archive_title", title)
+                                .apply()
+                        }
+                    }
+                }
+
                 // Connect to playback service
                 DisposableEffect(Unit) {
                     val token = SessionToken(
@@ -374,6 +412,21 @@ class MainActivity : ComponentActivity() {
                     if (!btConnected) btConnecting = false
                 }
 
+                // Captured once: did this launch open a shared link? Kept stable so auto-play can't
+                // race the (async) deep-link handler and override it with GO_LIVE.
+                val startedFromDeepLink = remember { pendingDeepLink.value != null }
+
+                // Apply a shared/opened AOD link once the controller is ready → jump to that archive.
+                LaunchedEffect(pendingDeepLink.value) {
+                    val startMs = pendingDeepLink.value ?: return@LaunchedEffect
+                    while (mediaController == null) delay(100L)
+                    isLive = false
+                    windowStartMs = startMs
+                    playheadMs = startMs
+                    sendTimeTravel(startMs)
+                    pendingDeepLink.value = null
+                }
+
                 // Auto-connect BT and auto-start once on fresh app launch (not on every foreground)
                 LaunchedEffect(Unit) {
                     // Wait for MediaController to be ready
@@ -391,7 +444,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    if (autoStartPlay) {
+                    // Don't auto-start live if a shared link is about to open the archive.
+                    if (autoStartPlay && !startedFromDeepLink) {
                         val controller = mediaController
                         if (controller != null && !controller.isPlaying && controller.playbackState != Player.STATE_BUFFERING) {
                             sendGoLive()
@@ -517,12 +571,42 @@ class MainActivity : ComponentActivity() {
                     onPlayStop = {
                         val controller = mediaController ?: return@BartokPlayerScreen
                         if (isPlaying || isBuffering) {
-                            controller.stop()
-                            controller.playWhenReady = false
+                            if (isLive) {
+                                // Live: stop outright (frees the stream + recorder).
+                                controller.stop()
+                                controller.playWhenReady = false
+                            } else {
+                                // Archive: pause, keeping the position so it resumes where it
+                                // stopped (#5).
+                                controller.pause()
+                            }
                             isPlaying = false
                             isBuffering = false
+                        } else if (!isLive) {
+                            // Resuming archive playback.
+                            if (controller.playbackState != Player.STATE_IDLE &&
+                                controller.currentMediaItem != null
+                            ) {
+                                // Still loaded → continue exactly where it was paused (#5).
+                                controller.play()
+                            } else {
+                                // A long pause dropped the AOD source (the player went IDLE and lost
+                                // its item) — reload the archive at the saved playhead instead of
+                                // falling back to live.
+                                val resumeMs = if (playheadMs > 0L) playheadMs
+                                    else resumeArchive?.positionMs ?: 0L
+                                if (resumeMs > 0L) {
+                                    windowStartMs = resumeMs
+                                    playheadMs = resumeMs
+                                    sendTimeTravel(resumeMs)
+                                } else {
+                                    isLive = true
+                                    clearArchiveResume()
+                                    sendGoLive()
+                                }
+                            }
                         } else {
-                            // Starting from stopped: if auto-connect is on and the saved BT device
+                            // Starting live from stopped: if auto-connect is on and the saved BT device
                             // isn't connected, try to reconnect it (it may have dropped while idle).
                             if (autoConnectBt && !btConnected && !btConnecting) {
                                 val address = btDeviceAddress
@@ -533,6 +617,8 @@ class MainActivity : ComponentActivity() {
                                     connectBluetoothDevice(address)
                                 }
                             }
+                            isLive = true
+                            clearArchiveResume()
                             sendGoLive()
                         }
                     },
@@ -556,8 +642,38 @@ class MainActivity : ComponentActivity() {
                     },
                     onGoLive = {
                         isLive = true
+                        clearArchiveResume()
                         sendGoLive()
                     },
+                    onSeekBy = { deltaMs ->
+                        // Additive seeking (#2/#4): back is relative to the current playhead when
+                        // shifted (so −5p taps stack), forward is capped at the live edge.
+                        val base = if (isLive) nowMs else playheadMs
+                        val target = base + deltaMs
+                        val liveEdge = System.currentTimeMillis() - 1500L
+                        if (target >= liveEdge) {
+                            isLive = true
+                            clearArchiveResume()
+                            sendGoLive()
+                        } else {
+                            isLive = false
+                            windowStartMs = target
+                            playheadMs = target
+                            sendTimeTravel(target)
+                        }
+                    },
+                    resumeArchive = resumeArchive,
+                    onResumeArchive = {
+                        val r = resumeArchive
+                        if (r != null) {
+                            isLive = false
+                            windowStartMs = r.positionMs
+                            playheadMs = r.positionMs
+                            resumeArchive = null
+                            sendTimeTravel(r.positionMs)
+                        }
+                    },
+                    onDismissResume = { clearArchiveResume() },
                     favorites = favorites,
                     isFavorite = { program -> favorites.any { it.startMs == program.start.time } },
                     onToggleFavorite = { program ->
@@ -571,10 +687,64 @@ class MainActivity : ComponentActivity() {
                     onRemoveFavorite = { fav ->
                         favorites = favorites.filterNot { it.startMs == fav.startMs }
                         FavoritesStore.save(prefs, favorites)
-                    }
+                    },
+                    onShareFavorite = { fav -> shareFavorite(fav) }
                 )
             }
         }
+    }
+
+    // A shared link can arrive while the activity is already running (singleTop) — handle it too.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    /**
+     * If [intent] opened or shared an AOD link, extract its start time so the UI can jump there once
+     * the controller is connected (see the LaunchedEffect on pendingDeepLink).
+     */
+    private fun handleDeepLink(intent: Intent?) {
+        intent ?: return
+        val text = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            else -> null
+        } ?: return
+        AodUrl.parseStartMs(text)?.let { pendingDeepLink.value = it }
+    }
+
+    /** Share a favorite as text plus a direct, playable archive (AOD) link for its time window. */
+    private fun shareFavorite(fav: Favorite) {
+        val tz = java.util.TimeZone.getTimeZone("Europe/Budapest")
+        val dateFmt = SimpleDateFormat("yyyy. MMMM d., EEEE", Locale("hu")).apply { timeZone = tz }
+        val timeFmt = SimpleDateFormat("HH:mm", Locale("hu")).apply { timeZone = tz }
+        val text = buildString {
+            append(fav.title).append('\n')
+            append("Bartók Rádió — ")
+            append(dateFmt.format(java.util.Date(fav.startMs))).append(' ')
+            append(timeFmt.format(java.util.Date(fav.startMs)))
+            append('–').append(timeFmt.format(java.util.Date(fav.endMs))).append('\n')
+            append(AodUrl.url(fav.startMs, fav.endMs))
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, fav.title)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        try {
+            startActivity(Intent.createChooser(sendIntent, "Megosztás"))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Megosztás nem elérhető", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Last-session archive playhead, if the app was last playing the archive (not live). */
+    private fun loadArchiveResume(prefs: SharedPreferences): ArchiveResume? {
+        val ms = prefs.getLong("last_archive_ms", 0L)
+        if (ms <= 0L) return null
+        return ArchiveResume(ms, prefs.getString("last_archive_title", "") ?: "")
     }
 
     private fun isIgnoringBatteryOptimizations(): Boolean {
@@ -753,19 +923,27 @@ fun BartokPlayerScreen(
     onJumpToday: () -> Unit,
     onTimeTravel: (Long) -> Unit,
     onGoLive: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    resumeArchive: ArchiveResume?,
+    onResumeArchive: () -> Unit,
+    onDismissResume: () -> Unit,
     favorites: List<Favorite>,
     isFavorite: (ProgramInfo) -> Boolean,
     onToggleFavorite: (ProgramInfo) -> Unit,
-    onRemoveFavorite: (Favorite) -> Unit
+    onRemoveFavorite: (Favorite) -> Unit,
+    onShareFavorite: (Favorite) -> Unit
 ) {
     var showSettings by remember { mutableStateOf(false) }
     var showFavorites by remember { mutableStateOf(false) }
+    // The full day schedule is hidden by default; sliding up on the handle reveals it.
+    var scheduleExpanded by remember { mutableStateOf(false) }
 
     if (showFavorites) {
         FavoritesDialog(
             favorites = favorites,
             onPlay = { fav -> showFavorites = false; onTimeTravel(fav.startMs) },
             onRemove = onRemoveFavorite,
+            onShare = onShareFavorite,
             onDismiss = { showFavorites = false }
         )
     }
@@ -785,168 +963,36 @@ fun BartokPlayerScreen(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
+        val playingActive = isPlaying || isBuffering
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 8.dp)
-                .verticalScroll(rememberScrollState()),
+                .statusBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar: favorites (left corner), title (center), settings (right corner)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { showFavorites = true }, modifier = Modifier.size(40.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Star,
-                        contentDescription = "Kedvencek",
-                        tint = if (favorites.isEmpty()) DimText else YellowAccent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Text(
-                    text = "Bartók Rádió",
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Cyan,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f)
+          // Scrollable content sits above the fixed playback bar (weight fills remaining height).
+          Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(top = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+          ) {
+            // Resume-last-archive offer (#3): shown only when idle (not already playing live) and a
+            // saved archive point exists.
+            if (resumeArchive != null && isLive && !playingActive) {
+                ResumeArchiveCard(
+                    resume = resumeArchive,
+                    onResume = onResumeArchive,
+                    onDismiss = onDismissResume
                 )
-                IconButton(onClick = { showSettings = true }, modifier = Modifier.size(40.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Settings,
-                        contentDescription = "Settings",
-                        tint = DimText,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                Spacer(Modifier.height(16.dp))
             }
 
-            Spacer(Modifier.height(12.dp))
-
-            // Play/Stop button
-            FilledIconButton(
-                onClick = onPlayStop,
-                modifier = Modifier.size(68.dp),
-                shape = CircleShape,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isPlaying) Color(0xFF333333) else Cyan,
-                    contentColor = if (isPlaying) Cyan else Color.Black
-                )
-            ) {
-                Icon(
-                    imageVector = if (isPlaying || isBuffering) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "Stop" else "Play",
-                    modifier = Modifier.size(34.dp)
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            // Status
-            Text(
-                text = when {
-                    isBuffering -> "Pufferelés..."
-                    isPlaying -> "Lejátszás"
-                    else -> "Lejátszás leállítva"
-                },
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                color = when {
-                    isBuffering -> YellowAccent
-                    isPlaying -> GreenAccent
-                    else -> DimText
-                }
-            )
-
-            Spacer(Modifier.height(14.dp))
-
-            // Secondary controls: Bluetooth + sleep-timer moon in one row.
-            val btButtonColor = when {
-                btConnected -> GreenAccent
-                btConnecting -> YellowAccent
-                else -> Cyan
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = onConnectBt,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CardBackground,
-                        contentColor = btButtonColor
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = if (btDeviceName != null) Icons.Filled.BluetoothAudio else Icons.Filled.Bluetooth,
-                        contentDescription = "Connect Bluetooth",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(btDeviceName ?: "Bluetooth", fontSize = 14.sp)
-                }
-                FilledIconButton(
-                    onClick = onSleepTimerToggle,
-                    modifier = Modifier.size(44.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = CardBackground,
-                        contentColor = if (sleepTimerSeconds > 0 || sleepTimerExpanded) YellowAccent else DimText
-                    )
-                ) {
-                    Icon(Icons.Filled.Bedtime, contentDescription = "Alvásidőzítő", modifier = Modifier.size(20.dp))
-                }
-            }
-
-            // Sleep-timer detail: active countdown, or the minute options when expanded.
-            if (sleepTimerSeconds > 0) {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = String.format(Locale.US, "%d:%02d", sleepTimerSeconds / 60, sleepTimerSeconds % 60),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = YellowAccent
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    FilledIconButton(
-                        onClick = { onSleepTimer(0) },
-                        modifier = Modifier.size(26.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = Color(0xFF333333),
-                            contentColor = DimText
-                        )
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Időzítő törlése", modifier = Modifier.size(15.dp))
-                    }
-                }
-            } else if (sleepTimerExpanded) {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(5, 10, 15, 20, 30).forEach { mins ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { onSleepTimer(mins) },
-                            label = { Text("${mins}m", fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = CardBackground,
-                                labelColor = DimText
-                            ),
-                            border = null
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-
-            // When time-shifted, show the program at the playhead (what's actually playing), not the
-            // live program. Live → the schedule's current/next.
+            // Upper region shows only the current program. When time-shifted, that's the program at
+            // the playhead; live → the schedule's current program.
             val playingProgram = if (isLive) currentProgram
                 else ProgramSchedule.programAt(playPrograms, playheadMs)
 
@@ -960,67 +1006,232 @@ fun BartokPlayerScreen(
                 )
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(8.dp))
 
-            TimeTravelPanel(
+            // Slide the handle up (or tap) to reveal the full day schedule.
+            ScheduleRevealHandle(
+                expanded = scheduleExpanded,
+                onSetExpanded = { scheduleExpanded = it }
+            )
+
+            AnimatedVisibility(visible = scheduleExpanded) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.height(8.dp))
+                    SchedulePanel(
+                        isLive = isLive,
+                        playheadMs = playheadMs,
+                        nowMs = nowMs,
+                        playPrograms = playPrograms,
+                        listDayOffset = listDayOffset,
+                        getDayPrograms = getDayPrograms,
+                        getDayLabel = getDayLabel,
+                        onDayChange = onDayChange,
+                        onJumpToday = onJumpToday,
+                        onTimeTravel = onTimeTravel,
+                        isFavorite = isFavorite,
+                        onToggleFavorite = onToggleFavorite,
+                        showDescriptions = showListDescriptions,
+                        onToggleDescriptions = onShowListDescriptionsToggle
+                    )
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+          }  // end scrollable content
+
+            // Fixed bottom bar: utilities + scrubber + transport, over a faint logo watermark.
+            PlaybackBar(
                 isLive = isLive,
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
                 playheadMs = playheadMs,
                 nowMs = nowMs,
                 playPrograms = playPrograms,
-                listDayOffset = listDayOffset,
-                getDayPrograms = getDayPrograms,
-                getDayLabel = getDayLabel,
-                onDayChange = onDayChange,
-                onJumpToday = onJumpToday,
+                onSeekBy = onSeekBy,
+                onPlayStop = onPlayStop,
                 onTimeTravel = onTimeTravel,
                 onGoLive = onGoLive,
-                isFavorite = isFavorite,
-                onToggleFavorite = onToggleFavorite,
-                showDescriptions = showListDescriptions,
-                onToggleDescriptions = onShowListDescriptionsToggle
+                favoritesEmpty = favorites.isEmpty(),
+                onOpenFavorites = { showFavorites = true },
+                onOpenSettings = { showSettings = true },
+                btConnected = btConnected,
+                btConnecting = btConnecting,
+                btDeviceName = btDeviceName,
+                onConnectBt = onConnectBt,
+                sleepTimerSeconds = sleepTimerSeconds,
+                sleepTimerExpanded = sleepTimerExpanded,
+                onSleepTimerToggle = onSleepTimerToggle,
+                onSleepTimer = onSleepTimer
             )
-
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
-private const val MINUTE_MS = 60_000L
-
 /**
- * Time-travel ("Visszajátszás") controls: a live/behind-live indicator, quick-jump chips, a
- * scrubber spanning the program currently under the playhead, the live button, and a tappable
- * list of the day's programs. All navigation reports an absolute epoch time via [onTimeTravel].
+ * Grabber that reveals/hides the full day schedule. Tap toggles; a vertical drag up expands and a
+ * drag down collapses, so the schedule "slides" out from under the current-program view.
  */
 @Composable
-fun TimeTravelPanel(
+fun ScheduleRevealHandle(expanded: Boolean, onSetExpanded: (Boolean) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onSetExpanded(!expanded) }
+            .pointerInput(Unit) {
+                var dy = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { dy = 0f },
+                    onDragEnd = {
+                        if (dy < -24f) onSetExpanded(true)
+                        else if (dy > 24f) onSetExpanded(false)
+                    }
+                ) { _, amount -> dy += amount }
+            }
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .width(36.dp)
+                .height(4.dp)
+                .background(DimText, RoundedCornerShape(2.dp))
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (expanded) "Műsor elrejtése" else "Teljes műsor",
+                fontSize = 12.sp,
+                color = DimText
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                contentDescription = null,
+                tint = DimText,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Fixed bottom bar: the utility row (favorites, Bluetooth, sleep timer, settings), the live/behind
+ * indicator + ÉLŐ button, the program scrubber, and the transport controls — over a faint logo
+ * watermark. Pinned to the bottom of the screen; the current program + schedule scroll above.
+ */
+@Composable
+fun PlaybackBar(
     isLive: Boolean,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
     playheadMs: Long,
     nowMs: Long,
     playPrograms: List<ProgramInfo>,
-    listDayOffset: Int,
-    getDayPrograms: (Int) -> List<ProgramInfo>,
-    getDayLabel: (Int) -> String,
-    onDayChange: (Int) -> Unit,
-    onJumpToday: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onPlayStop: () -> Unit,
     onTimeTravel: (Long) -> Unit,
     onGoLive: () -> Unit,
-    isFavorite: (ProgramInfo) -> Boolean,
-    onToggleFavorite: (ProgramInfo) -> Unit,
-    showDescriptions: Boolean,
-    onToggleDescriptions: (Boolean) -> Unit
+    favoritesEmpty: Boolean,
+    onOpenFavorites: () -> Unit,
+    onOpenSettings: () -> Unit,
+    btConnected: Boolean,
+    btConnecting: Boolean,
+    btDeviceName: String?,
+    onConnectBt: () -> Unit,
+    sleepTimerSeconds: Int,
+    sleepTimerExpanded: Boolean,
+    onSleepTimerToggle: () -> Unit,
+    onSleepTimer: (Int) -> Unit
 ) {
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    // The instant we treat as "where the user is": live → now, otherwise the AOD playhead.
+    val timeFormatSec = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val focusMs = if (isLive) nowMs else playheadMs
     val focusProgram = ProgramSchedule.programAt(playPrograms, focusMs)
+    val playingActive = isPlaying || isBuffering
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = CardBackground)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            // Header: mode indicator + LIVE button
+    Surface(color = CardBackground, shadowElevation = 8.dp) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+            ) {
+            // Utilities: favorites, settings, Bluetooth, sleep timer.
+            val btTint = when {
+                btConnected -> GreenAccent
+                btConnecting -> YellowAccent
+                else -> Cyan
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onOpenFavorites, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = "Kedvencek",
+                        tint = if (favoritesEmpty) DimText else YellowAccent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(onClick = onConnectBt, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = if (btDeviceName != null) Icons.Filled.BluetoothAudio else Icons.Filled.Bluetooth,
+                        contentDescription = "Bluetooth",
+                        tint = btTint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(onClick = onSleepTimerToggle, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Bedtime,
+                        contentDescription = "Alvásidőzítő",
+                        tint = if (sleepTimerSeconds > 0 || sleepTimerExpanded) YellowAccent else DimText,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Beállítások",
+                        tint = DimText,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                // Sleep-timer countdown pinned to the right of the utility row while active.
+                if (sleepTimerSeconds > 0) {
+                    Text(
+                        text = String.format(Locale.US, "%d:%02d", sleepTimerSeconds / 60, sleepTimerSeconds % 60),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = YellowAccent
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    IconButton(onClick = { onSleepTimer(0) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Időzítő törlése", tint = DimText, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
+            // Sleep-timer minute options when expanded (and no timer running yet).
+            if (sleepTimerExpanded && sleepTimerSeconds == 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(5, 10, 15, 20, 30).forEach { mins ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onSleepTimer(mins) },
+                            label = { Text("${mins}m", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Color(0xFF2A2A2A),
+                                labelColor = DimText
+                            ),
+                            border = null
+                        )
+                    }
+                }
+            }
+
+            // Live / behind-live indicator + ÉLŐ button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1038,9 +1249,6 @@ fun TimeTravelPanel(
                         Text("ÉLŐ", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GreenAccent)
                     }
                 } else {
-                    // The "behind live" counter only makes sense while shifted within the program
-                    // that is airing now; for an older program it's a huge, meaningless number, so
-                    // just show "Visszajátszás".
                     val onCurrentProgram = focusProgram != null &&
                         nowMs >= focusProgram.start.time && nowMs < focusProgram.end.time
                     val behind = ((nowMs - playheadMs).coerceAtLeast(0L) / 1000L)
@@ -1075,13 +1283,11 @@ fun TimeTravelPanel(
                         disabledContainerColor = Color(0xFF2A2A2A),
                         disabledContentColor = DimText
                     ),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
                 ) {
                     Text("ÉLŐ", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
-
-            Spacer(Modifier.height(12.dp))
 
             // Scrubber across the program currently under the playhead
             if (focusProgram != null) {
@@ -1092,15 +1298,15 @@ fun TimeTravelPanel(
                 // The right edge of the playable range within this program (can't seek the future).
                 val playableFraction = ((nowMs - progStart).toFloat() / span).coerceIn(0f, 1f)
 
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = focusProgram.title,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(4.dp))
                 // While dragging, follow the finger locally; only jump (reload AOD) on release.
                 var dragValue by remember { mutableStateOf<Float?>(null) }
                 BoxWithConstraints {
@@ -1121,8 +1327,6 @@ fun TimeTravelPanel(
                             inactiveTrackColor = Color(0xFF333333)
                         )
                     )
-                    // While shifted, mark where "live now" sits in this program so the gap to live
-                    // is visible. (At the live edge the thumb already sits here, so only show it shifted.)
                     if (!isLive) {
                         val thumbRadius = 10.dp
                         val markerX = thumbRadius + (maxWidth - thumbRadius * 2) * playableFraction
@@ -1138,38 +1342,96 @@ fun TimeTravelPanel(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(timeFormat.format(focusProgram.start), fontSize = 11.sp, color = DimText)
+                    // Current playhead with second precision while playing the archive.
+                    if (!isLive) {
+                        Text(
+                            text = timeFormatSec.format(java.util.Date(playheadMs)),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Cyan
+                        )
+                    }
                     Text(timeFormat.format(focusProgram.end), fontSize = 11.sp, color = DimText)
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
 
-            // Quick-jump chips
+            // Transport: skip-back / play-stop-pause / skip-forward
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Vissza:", fontSize = 13.sp, color = DimText)
-                listOf(1, 5, 15).forEach { mins ->
-                    FilterChip(
-                        selected = false,
-                        onClick = { onTimeTravel(nowMs - mins * MINUTE_MS) },
-                        label = { Text("−${mins}p", fontSize = 13.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color(0xFF2A2A2A),
-                            labelColor = Cyan
-                        ),
-                        border = null
+                SeekButton(label = "−60", icon = Icons.Filled.FastRewind, onClick = { onSeekBy(-60_000L) })
+                SeekButton(label = "−15", icon = Icons.Filled.FastRewind, onClick = { onSeekBy(-15_000L) })
+                FilledIconButton(
+                    onClick = onPlayStop,
+                    modifier = Modifier.size(64.dp),
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = if (isPlaying) Color(0xFF333333) else Cyan,
+                        contentColor = if (isPlaying) Cyan else Color.Black
+                    )
+                ) {
+                    Icon(
+                        imageVector = when {
+                            !playingActive -> Icons.Filled.PlayArrow  // stopped/paused → resume
+                            isLive -> Icons.Filled.Stop                // playing live → stop
+                            else -> Icons.Filled.Pause                 // playing archive → pause
+                        },
+                        contentDescription = when {
+                            !playingActive -> "Play"
+                            isLive -> "Stop"
+                            else -> "Pause"
+                        },
+                        modifier = Modifier.size(32.dp)
                     )
                 }
+                SeekButton(label = "+15", icon = Icons.Filled.FastForward, enabled = !isLive, onClick = { onSeekBy(15_000L) })
+                SeekButton(label = "+60", icon = Icons.Filled.FastForward, enabled = !isLive, onClick = { onSeekBy(60_000L) })
             }
+            }  // end content Column
+    }
+}
 
-            // "Show descriptions" toggle — moved here from the Settings menu so it sits right
-            // above the schedule it controls.
-            Spacer(Modifier.height(16.dp))
+/**
+ * Schedule + quick-navigation panel (scrolls above the fixed [PlaybackBar]): quick-jump chips, the
+ * "show descriptions" toggle, and the tappable/swipeable list of the day's programs. All navigation
+ * reports an absolute epoch time via [onTimeTravel] / [onSeekBy].
+ */
+@Composable
+fun SchedulePanel(
+    isLive: Boolean,
+    playheadMs: Long,
+    nowMs: Long,
+    playPrograms: List<ProgramInfo>,
+    listDayOffset: Int,
+    getDayPrograms: (Int) -> List<ProgramInfo>,
+    getDayLabel: (Int) -> String,
+    onDayChange: (Int) -> Unit,
+    onJumpToday: () -> Unit,
+    onTimeTravel: (Long) -> Unit,
+    isFavorite: (ProgramInfo) -> Boolean,
+    onToggleFavorite: (ProgramInfo) -> Unit,
+    showDescriptions: Boolean,
+    onToggleDescriptions: (Boolean) -> Unit
+) {
+    val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    // The instant we treat as "where the user is": live → now, otherwise the AOD playhead.
+    val focusMs = if (isLive) nowMs else playheadMs
+    val focusProgram = ProgramSchedule.programAt(playPrograms, focusMs)
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = CardBackground)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            // "Show descriptions" toggle — sits right above the schedule it controls.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1218,15 +1480,26 @@ fun TimeTravelPanel(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(getDayLabel(listDayOffset), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        // Jump straight back to today when viewing another day.
+                        // Jump straight back to today when viewing another day — a clearly labelled
+                        // "Ma" button so it's obvious (new #2).
                         if (listDayOffset != 0) {
                             Spacer(Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.Filled.Today,
-                                contentDescription = "Ugrás a mai napra",
-                                tint = Cyan,
-                                modifier = Modifier.size(20.dp).clickable { onJumpToday() }
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .background(Color(0xFF2A2A2A), RoundedCornerShape(8.dp))
+                                    .clickable { onJumpToday() }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Today,
+                                    contentDescription = null,
+                                    tint = Cyan,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Ma", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Cyan)
+                            }
                         }
                     }
                     Icon(
@@ -1550,6 +1823,7 @@ fun FavoritesDialog(
     favorites: List<Favorite>,
     onPlay: (Favorite) -> Unit,
     onRemove: (Favorite) -> Unit,
+    onShare: (Favorite) -> Unit,
     onDismiss: () -> Unit
 ) {
     val fmt = remember { SimpleDateFormat("MMM d. HH:mm", Locale("hu")) }
@@ -1599,11 +1873,20 @@ fun FavoritesDialog(
                                 )
                             }
                             Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = "Megosztás",
+                                tint = Cyan,
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .size(20.dp)
+                                    .clickable { onShare(fav) }
+                            )
+                            Icon(
                                 imageVector = Icons.Filled.Star,
                                 contentDescription = "Eltávolítás a kedvencekből",
                                 tint = YellowAccent,
                                 modifier = Modifier
-                                    .padding(start = 8.dp)
+                                    .padding(start = 12.dp)
                                     .size(20.dp)
                                     .clickable { onRemove(fav) }
                             )
@@ -1617,6 +1900,87 @@ fun FavoritesDialog(
         },
         containerColor = CardBackground
     )
+}
+
+/** Compact transport skip button (icon over a short label, e.g. "−15" / "+60"). */
+@Composable
+private fun SeekButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    FilledIconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(46.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = CardBackground,
+            contentColor = Cyan,
+            disabledContainerColor = Color(0xFF1A1A1A),
+            disabledContentColor = Color(0xFF3A3A3A)
+        )
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
+            Text(label, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, lineHeight = 10.sp)
+        }
+    }
+}
+
+/** "Continue where you left off" offer for the last archive program (#3). */
+@Composable
+fun ResumeArchiveCard(
+    resume: ArchiveResume,
+    onResume: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onResume() },
+        colors = CardDefaults.cardColors(containerColor = CardBackground)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = Cyan,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Folytatás", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Cyan)
+                Text(
+                    text = if (resume.title.isNotBlank()) resume.title else "Archív felvétel",
+                    fontSize = 14.sp,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = timeFormat.format(java.util.Date(resume.positionMs)) + "-tól",
+                    fontSize = 11.sp,
+                    color = DimText
+                )
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Elvetés",
+                    tint = DimText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
 }
 
 @Composable

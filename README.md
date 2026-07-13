@@ -1,14 +1,18 @@
-# BartokPlayerAndroid
+# Bartok Player HQ
 
-Android app that streams and plays [Bartók Rádió](https://www.mr3-bartok.hu/) (Hungarian classical music radio) with background playback, media notification controls, and automatic reconnection.
+One-tap access to [Bartok Radio](https://www.mr3-bartok.hu/) — Hungary's classical music radio station.
+
+The goal of this app is to make playing this single radio channel as easy as possible: open the app, tap play, enjoy. No navigating the mediaklikk.hu website, no hunting for the right channel in a multi-station player.
+
+The app connects directly to the 320 kbps MP3 stream (`mr3hq.mp3`) which is not exposed on the official mediaklikk.hu web player (that one uses the separate `mr3.mp3` endpoint). Multiple stream URLs and OGG Vorbis fallbacks are configured for reliability.
 
 ## Features
 
-- Streams MP3, OGG Vorbis, OGG Opus, AAC, and HLS audio
+- One-tap playback of Bartok Radio in 320 kbps
 - Background playback with media notification (play/pause from lock screen)
 - Live program schedule from mediaklikk.hu
-- Automatic reconnection and stream failover
-- Dark theme UI
+- Automatic reconnection and stream failover (MP3 + OGG Vorbis)
+- Minimal dark theme UI
 
 ## Requirements
 

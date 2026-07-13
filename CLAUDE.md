@@ -21,7 +21,6 @@ Android app that streams and plays Bartók Rádió (Hungarian classical music ra
   - `ProgramSchedule.kt` — Fetches program schedule XML from mediaklikk.hu
 - `app/src/main/assets/streams.txt` — Stream URLs
 - `app/src/main/res/` — Android resources (icons, themes, strings)
-- `BartokPlayer/` — Original Windows C#/.NET version (reference only)
 
 ## Build
 ```bash

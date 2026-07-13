@@ -71,6 +71,12 @@ class PlaybackService : MediaSessionService() {
     private var retryStartTime = 0L
     private var bufferingTimeoutRunnable: Runnable? = null
     private var stabilityResetRunnable: Runnable? = null
+    private var recorderStopRunnable: Runnable? = null
+    // Debounce the "stop the recorder on pause" reaction. A transient playWhenReady false→true
+    // toggle during GO_LIVE would otherwise kill the recorder we just started, freezing the ring
+    // and making ExoPlayer loop the buffered tail forever (the June 30 11:00 2-second loop).
+    private val recorderStopDebounceMs = 800L
+    private var lastBufferLoopRecoveryMs = 0L
     private var raceJob: Job? = null
     @Volatile private var inRetryState = false
     private var consecutiveRetryFailures = 0
@@ -93,6 +99,10 @@ class PlaybackService : MediaSessionService() {
     private val liveEdgeWaitMs = 20_000L        // otherwise wait this long for the archive to grow
     // The CDN archive lags real time by ~30s; requesting end=now returns 404. Stay this far behind.
     private val liveLagMs = 60_000L
+    // Targets newer than (now - this) can't be served well by AOD (it lags ~60s and near-live windows
+    // are tiny and rebuffer constantly), so route them to the local ring instead — clamped to whatever
+    // it currently holds. Covers all short rewinds around the live edge.
+    private val ringPreferMs = liveLagMs + 60_000L
     // The CDN builds the concatenated mp3 on demand, so time-to-first-byte grows with window length
     // (~4s for 1h, ~8s for 3h — enough to trip the buffering-stall check). Cap the window so far-back
     // jumps start quickly; extendAtLiveEdge re-anchors to keep playing past the window end.
@@ -224,8 +234,14 @@ class PlaybackService : MediaSessionService() {
                     consecutiveRetryFailures = 0
                     retryStartTime = 0L
                     // Stop downloading the live stream while paused/stopped (saves bandwidth);
-                    // it restarts on the next play.
-                    if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) liveBuffer?.stop()
+                    // it restarts on the next play. Debounced so a transient toggle during a
+                    // GO_LIVE / source switch can't tear the recorder down mid-start.
+                    if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                        scheduleRecorderStop(player)
+                    }
+                } else {
+                    // Playback (re)wanted — never let a pending stop kill the recorder now.
+                    cancelRecorderStop()
                 }
             }
 
@@ -247,6 +263,21 @@ class PlaybackService : MediaSessionService() {
             ) {
                 DebugLogger.d("onPositionDiscontinuity: reason=$reason, " +
                         "old=${oldPosition.positionMs}ms, new=${newPosition.positionMs}ms")
+                // Frozen-ring watchdog: if buffer playback jumps backward on its own (the extractor
+                // looping the buffered tail because the recorder died and the ring stopped growing),
+                // force a clean recorder restart at the live edge instead of looping forever.
+                if (isBufferMode() && player.playWhenReady &&
+                    reason == Player.DISCONTINUITY_REASON_INTERNAL &&
+                    oldPosition.positionMs - newPosition.positionMs > 1000L
+                ) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBufferLoopRecoveryMs > 5000L) {
+                        lastBufferLoopRecoveryMs = now
+                        DebugLogger.w("Buffer looped backward (frozen ring) — restarting recorder at live edge")
+                        liveBuffer?.stop()
+                        goLive(player)
+                    }
+                }
             }
         })
 
@@ -568,7 +599,27 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun ensureRecorder() {
+        // Starting the recorder implies we want it alive — drop any debounced stop still pending.
+        cancelRecorderStop()
         liveBuffer?.ensureStarted()
+    }
+
+    /**
+     * Stop the live recorder after a short delay, but only if playback is still not wanted when the
+     * delay elapses. Debouncing here is what breaks the June 30 loop: a GO_LIVE that momentarily
+     * toggles playWhenReady false→true no longer stops the recorder out from under itself.
+     */
+    private fun scheduleRecorderStop(player: Player) {
+        cancelRecorderStop()
+        recorderStopRunnable = Runnable {
+            recorderStopRunnable = null
+            if (!player.playWhenReady) liveBuffer?.stop()
+        }.also { handler.postDelayed(it, recorderStopDebounceMs) }
+    }
+
+    private fun cancelRecorderStop() {
+        recorderStopRunnable?.let { handler.removeCallbacks(it) }
+        recorderStopRunnable = null
     }
 
     /** Play "live" from the local ring (near the write head). */
@@ -649,12 +700,22 @@ class PlaybackService : MediaSessionService() {
         if (playbackMode != PlaybackMode.ARCHIVE || !player.playWhenReady) return
         val now = System.currentTimeMillis()
         val currentAbs = windowStartMs + player.currentPosition.coerceAtLeast(0L)
-        val newContent = now - currentAbs
-        if (newContent >= liveEdgeMinNewMs) {
-            DebugLogger.i("extendAtLiveEdge: ${newContent / 1000}s of new audio — re-anchoring")
+        // If the playhead has caught up into the local ring's coverage, hand off to the DVR and ride
+        // it smoothly to live — instead of fetching ever-smaller AOD windows that rebuffer every few
+        // seconds near the edge (the "breaks every 8s" report).
+        if (liveBuffer?.hasTime(currentAbs) == true) {
+            DebugLogger.i("extendAtLiveEdge: caught ring coverage — handing off to DVR ring")
+            playBufferAt(player, currentAbs)
+            return
+        }
+        // Only re-anchor when there's a worthwhile amount of *reachable* new archive. AOD lags ~60s,
+        // so measuring against `now` (not the reachable edge) built tiny windows that ended instantly.
+        val reachableNew = (now - liveLagMs) - currentAbs
+        if (reachableNew >= liveEdgeMinNewMs) {
+            DebugLogger.i("extendAtLiveEdge: ${reachableNew / 1000}s reachable new audio — re-anchoring")
             loadAod(player, currentAbs)
         } else {
-            DebugLogger.i("extendAtLiveEdge: only ${newContent}ms new — waiting ${liveEdgeWaitMs}ms")
+            DebugLogger.i("extendAtLiveEdge: only ${reachableNew}ms reachable new — waiting ${liveEdgeWaitMs}ms")
             handler.postDelayed({ extendAtLiveEdge(player) }, liveEdgeWaitMs)
         }
     }
@@ -707,9 +768,17 @@ class PlaybackService : MediaSessionService() {
                     val startMs = args.getLong(KEY_START_MS, 0L)
                     DebugLogger.i("onCustomCommand: TIME_TRAVEL startMs=$startMs")
                     if (startMs > 0L) {
-                        // Recent target inside the local ring → instant timeshift; older → archive.
-                        if (liveBuffer?.hasTime(startMs) == true) playBufferAt(player, startMs)
-                        else loadAod(player, startMs)
+                        val lb = liveBuffer
+                        val now = System.currentTimeMillis()
+                        // Ring for anything it holds, and for targets too close to the live edge for
+                        // AOD to serve — playBufferAt clamps to the oldest buffered sample, so a short
+                        // rewind right after going live plays from there instead of dropping into the
+                        // AOD dead zone (the every-8s rebuffer loop). Older targets → archive.
+                        if (lb != null && (lb.hasTime(startMs) || startMs > now - ringPreferMs)) {
+                            playBufferAt(player, startMs)
+                        } else {
+                            loadAod(player, startMs)
+                        }
                     }
                 }
                 CMD_GO_LIVE -> {

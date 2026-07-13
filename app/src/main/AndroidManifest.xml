@@ -28,6 +28,22 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Open a shared archive (AOD) link directly: the app appears as a handler / in the
+                 "Open with" chooser for these CDN URLs. (Auto-open without a chooser isn't possible
+                 on Android 12+ because the CDN domain can't be App-Links-verified by this app.) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="hangtar-cdn.connectmedia.hu" />
+                <data android:scheme="http" android:host="hangtar-cdn.connectmedia.hu" />
+            </intent-filter>
+            <!-- Receive a shared link/message (Messenger, email, browser "Share") and play it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <service
