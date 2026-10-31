@@ -39,6 +39,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,7 +53,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -61,10 +62,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -134,15 +133,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -152,7 +146,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaMetadata
@@ -1050,58 +1043,32 @@ fun BartokPlayerScreen(
     val playingProgram = if (isLive) currentProgram
         else ProgramSchedule.programAt(playPrograms, playheadMs)
 
-    // Default view is that one program. The full day schedule is the same view zoomed out: its list
-    // opens with the current program's card exactly where it already was (same card, same scroll
-    // offset), and only the programs around it fade in — as if they had been there all along.
+    // The day list is always there. The default view is that list with everything except the
+    // current program's card blacked out; a swipe scrolls the list itself — the card moves with the
+    // finger, as the list item it is — and the rest fades in the moment the drag starts. Closing
+    // fades it back out and scrolls the card home.
     var scheduleExpanded by remember { mutableStateOf(false) }
-    val nowScroll = rememberScrollState()
-    // A different program (boundary passed, or picked from the list) starts at the top of its card.
-    LaunchedEffect(playingProgram?.start) { nowScroll.scrollTo(0) }
     val scheduleReveal = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val setScheduleExpanded: (Boolean) -> Unit = { expand ->
-        if (expand) {
-            if (!scheduleExpanded) {
-                onShowPlayDay()
-                scheduleExpanded = true
-            }
-            // Cancels a collapse still fading out, so its "scheduleExpanded = false" never runs.
-            scope.launch { scheduleReveal.animateTo(1f, tween(220)) }
-        } else if (scheduleExpanded) {
+        if (expand != scheduleExpanded) {
+            scheduleExpanded = expand
+            // The default view always shows the playing day; closing returns to it.
+            if (!expand) onShowPlayDay()
             scope.launch {
-                scheduleReveal.animateTo(0f, tween(160))
-                scheduleExpanded = false
+                scheduleReveal.animateTo(if (expand) 1f else 0f, tween(if (expand) 220 else 200))
             }
         }
     }
     BackHandler(enabled = scheduleExpanded) { setScheduleExpanded(false) }
 
-    // Swiping up or down on the single-program view opens the schedule. Only the drag left over
-    // once the card's own scrolling is exhausted counts, so a long description still scrolls first.
-    val pullToExpandPx = with(LocalDensity.current) { 48.dp.toPx() }
-    val currentSetExpanded by rememberUpdatedState(setScheduleExpanded)
-    val expandOnPull = remember(pullToExpandPx) {
-        object : NestedScrollConnection {
-            var pulled = 0f
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (source != NestedScrollSource.UserInput || available.y == 0f) return Offset.Zero
-                pulled += available.y
-                if (abs(pulled) >= pullToExpandPx) {
-                    pulled = 0f
-                    currentSetExpanded(true)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                pulled = 0f
-                return Velocity.Zero
-            }
-        }
+    // While collapsed, keep the list on the playing day — a jump from favorites can land elsewhere.
+    val focusMs = if (isLive) nowMs else playheadMs
+    val focusDay = remember(focusMs / 60_000L) {
+        SimpleDateFormat("yyyyMMdd", Locale.US).format(java.util.Date(focusMs))
+    }
+    LaunchedEffect(focusDay, scheduleExpanded) {
+        if (!scheduleExpanded) onShowPlayDay()
     }
 
     if (showSettings) {
@@ -1130,64 +1097,52 @@ fun BartokPlayerScreen(
         ) {
           // Content area above the fixed playback bar (weight fills the remaining height).
           Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val nowCard: @Composable (ProgramInfo) -> Unit = { program ->
-                NowProgramCard(
-                    program = program,
-                    isLive = isLive,
-                    nowMs = nowMs,
-                    isFavorite = isFavorite(program),
-                    onToggleFavorite = { onToggleFavorite(program) }
-                )
-            }
-            if (!scheduleExpanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(expandOnPull)
-                        .verticalScroll(nowScroll)
-                        .padding(horizontal = 24.dp)
-                        .padding(top = 10.dp, bottom = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // Resume-last-archive offer (#3): shown only when idle (not already playing
-                    // live) and a saved archive point exists.
-                    if (resumeArchive != null && isLive && !playingActive) {
+            // Resume-last-archive offer (#3): shown only when idle (not already playing live) and
+            // a saved archive point exists. Rides just above the card, outside the blackout.
+            val resume = resumeArchive?.takeIf { isLive && !playingActive }
+            DaySchedule(
+                expanded = scheduleExpanded,
+                reveal = { scheduleReveal.value },
+                onUserDrag = { setScheduleExpanded(true) },
+                // Double-tapping the current program's card zooms back in on it.
+                onFocusDoubleTap = { setScheduleExpanded(false) },
+                focusProgram = playingProgram,
+                focusMs = focusMs,
+                nowMs = nowMs,
+                listDayOffset = listDayOffset,
+                getDayPrograms = getDayPrograms,
+                getDayLabel = getDayLabel,
+                onDayChange = onDayChange,
+                onJumpToday = onJumpToday,
+                // Picking a program to play zooms back in on it.
+                onTimeTravel = { ms ->
+                    onTimeTravel(ms)
+                    setScheduleExpanded(false)
+                },
+                isFavorite = isFavorite,
+                onToggleFavorite = onToggleFavorite,
+                showDescriptions = showListDescriptions,
+                onToggleDescriptions = onShowListDescriptionsToggle,
+                focusCard = { program ->
+                    NowProgramCard(
+                        program = program,
+                        isLive = isLive,
+                        nowMs = nowMs,
+                        isFavorite = isFavorite(program),
+                        onToggleFavorite = { onToggleFavorite(program) }
+                    )
+                },
+                aboveFocus = resume?.let { r ->
+                    {
                         ResumeArchiveCard(
-                            resume = resumeArchive,
+                            resume = r,
                             onResume = onResumeArchive,
                             onDismiss = onDismissResume
                         )
                         Spacer(Modifier.height(16.dp))
                     }
-                    if (playingProgram != null) nowCard(playingProgram)
                 }
-            } else {
-                DaySchedule(
-                    focusProgram = playingProgram,
-                    focusMs = if (isLive) nowMs else playheadMs,
-                    // The resume card isn't part of the list, so the card's offset only carries
-                    // over when nothing sat above it.
-                    focusScrollOffset = if (resumeArchive != null && isLive && !playingActive) 0
-                        else nowScroll.value,
-                    reveal = { scheduleReveal.value },
-                    nowMs = nowMs,
-                    listDayOffset = listDayOffset,
-                    getDayPrograms = getDayPrograms,
-                    getDayLabel = getDayLabel,
-                    onDayChange = onDayChange,
-                    onJumpToday = onJumpToday,
-                    // Picking a program to play zooms back in on it.
-                    onTimeTravel = { ms ->
-                        onTimeTravel(ms)
-                        setScheduleExpanded(false)
-                    },
-                    isFavorite = isFavorite,
-                    onToggleFavorite = onToggleFavorite,
-                    showDescriptions = showListDescriptions,
-                    onToggleDescriptions = onShowListDescriptionsToggle,
-                    focusCard = nowCard
-                )
-            }
+            )
           }  // end content area
 
             // Fixed bottom bar: utilities + scrubber + transport, over a faint logo watermark.
@@ -1622,18 +1577,20 @@ fun NowProgramCard(
 }
 
 /**
- * The full day schedule: header (day navigation, descriptions toggle) and the day's programs. On the
- * day being played, the list opens scrolled so [focusCard] sits exactly where the single-program
- * view showed it — [focusScrollOffset] carries over how far that view was scrolled — and everything
- * else draws at [reveal] alpha, so opening and closing reads as the rest of the day fading in and
- * out around a card that never moves. Swipe left/right (or the chevrons) to change day.
+ * The day list behind the main view. It is always there: collapsed ([expanded] false) it sits
+ * scrolled to the playing program, whose [focusCard] is the only thing drawn — the header and every
+ * other program draw at [reveal] alpha (0 = blacked out) and ignore taps. A drag scrolls this list
+ * for real, so the card moves with the finger, and reports [onUserDrag] so the rest fades in. Once
+ * collapsed again it scrolls back to the card. Expanded: swipe left/right (or the chevrons) to
+ * change day.
  */
 @Composable
 fun DaySchedule(
+    expanded: Boolean,
+    reveal: () -> Float,
+    onUserDrag: () -> Unit,
     focusProgram: ProgramInfo?,
     focusMs: Long,
-    focusScrollOffset: Int,
-    reveal: () -> Float,
     nowMs: Long,
     listDayOffset: Int,
     getDayPrograms: (Int) -> List<ProgramInfo>,
@@ -1645,11 +1602,15 @@ fun DaySchedule(
     onToggleFavorite: (ProgramInfo) -> Unit,
     showDescriptions: Boolean,
     onToggleDescriptions: (Boolean) -> Unit,
-    focusCard: @Composable (ProgramInfo) -> Unit
+    focusCard: @Composable (ProgramInfo) -> Unit,
+    aboveFocus: (@Composable () -> Unit)? = null,
+    onFocusDoubleTap: () -> Unit = {}
 ) {
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val currentOnDayChange by rememberUpdatedState(onDayChange)
-    val revealed = Modifier.graphicsLayer { alpha = reveal() }
+    val currentOnUserDrag by rememberUpdatedState(onUserDrag)
+    val currentOnFocusDoubleTap by rememberUpdatedState(onFocusDoubleTap)
+    val blackout = Modifier.graphicsLayer { alpha = reveal() }
 
     AnimatedContent(
         targetState = listDayOffset,
@@ -1660,90 +1621,121 @@ fun DaySchedule(
         },
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
-                var total = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { total = 0f },
-                    onDragEnd = {
-                        val threshold = 56.dp.toPx()
-                        if (total > threshold) currentOnDayChange(-1)        // swipe right → earlier day
-                        else if (total < -threshold) currentOnDayChange(1)   // swipe left → later day
-                    }
-                ) { _, dragAmount -> total += dragAmount }
-            },
+            .then(
+                // Changing day only makes sense with the day showing.
+                if (expanded) Modifier.pointerInput(Unit) {
+                    var total = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { total = 0f },
+                        onDragEnd = {
+                            val threshold = 56.dp.toPx()
+                            if (total > threshold) currentOnDayChange(-1)        // swipe right → earlier day
+                            else if (total < -threshold) currentOnDayChange(1)   // swipe left → later day
+                        }
+                    ) { _, dragAmount -> total += dragAmount }
+                } else Modifier
+            ),
         label = "daySchedule"
     ) { offset ->
-        val dayPrograms = getDayPrograms(offset)
+        val dayPrograms = getDayPrograms(offset).ifEmpty {
+            // Collapsed before this day's list has loaded: the card alone still shows.
+            if (!expanded && focusProgram != null) listOf(focusProgram) else emptyList()
+        }
         // Match the card's program by start; fall back to whatever covers the focus instant (the
         // live card comes from a separate fetch than this day's cached list).
         val focusIndex = remember(dayPrograms, focusProgram?.start, focusMs) {
             dayPrograms.indexOfFirst { it.start == focusProgram?.start }.takeIf { it >= 0 }
                 ?: dayPrograms.indexOfFirst { focusMs >= it.start.time && focusMs < it.end.time }
         }
-        // Item 0 is the header, so program i is item i + 1.
-        val listState = rememberLazyListState(
-            initialFirstVisibleItemIndex = if (focusIndex >= 0) focusIndex + 1 else 0,
-            initialFirstVisibleItemScrollOffset = if (focusIndex >= 0) focusScrollOffset else 0
-        )
-        // A day whose schedule was still loading when the list opened gets focused once it arrives.
-        var focused by remember { mutableStateOf(focusIndex >= 0) }
-        LaunchedEffect(focusIndex) {
-            if (!focused && focusIndex >= 0) {
-                listState.scrollToItem(focusIndex + 1)
-                focused = true
+        // The resume offer rides on the card's item; with no schedule at all it gets its own.
+        val showAbove = aboveFocus != null && (focusIndex >= 0 || dayPrograms.isEmpty())
+        // Item 0 is the header, so program i is item i + 1. The anchor is the first item of the
+        // collapsed view: the card's (resume offer included).
+        val hasAnchor = focusIndex >= 0 || showAbove
+        val anchor = 1 + focusIndex.coerceAtLeast(0)
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = if (hasAnchor) anchor else 0)
+
+        // Collapsed, the view stays pinned to the card: animated home after closing, and onward
+        // when the playing program changes. Expanded on a day that was still loading, focus it once.
+        var focusedOnce by remember { mutableStateOf(hasAnchor) }
+        LaunchedEffect(expanded, anchor, hasAnchor) {
+            if (!hasAnchor) return@LaunchedEffect
+            val atAnchor = listState.firstVisibleItemIndex == anchor &&
+                listState.firstVisibleItemScrollOffset == 0
+            if (!expanded && !atAnchor) listState.animateScrollToItem(anchor)
+            else if (expanded && !focusedOnce) listState.scrollToItem(anchor)
+            focusedOnce = true
+        }
+        // A finger on the list is what opens it.
+        LaunchedEffect(listState) {
+            listState.interactionSource.interactions.collect {
+                if (it is DragInteraction.Start) currentOnUserDrag()
             }
         }
         // Which program's details are open. Tapping a row toggles it; one at a time, per day.
+        // Closed with the list, so nothing invisible is left tappable.
         var expandedStart by remember { mutableStateOf<Long?>(null) }
+        LaunchedEffect(expanded) { if (!expanded) expandedStart = null }
 
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            // Same insets as the single-program view, which is what lines the focus card up.
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 16.dp)
         ) {
             item {
                 ScheduleDayHeader(
                     dayLabel = getDayLabel(offset),
                     isToday = offset == 0,
+                    interactive = expanded,
                     onDayChange = onDayChange,
                     onJumpToday = onJumpToday,
                     showDescriptions = showDescriptions,
                     onToggleDescriptions = onToggleDescriptions,
-                    modifier = revealed
+                    modifier = blackout
                 )
             }
             if (dayPrograms.isEmpty()) {
+                if (showAbove) item { Column { aboveFocus?.invoke() } }
                 item {
                     Text(
                         "Műsoradat betöltése…",
                         fontSize = 12.sp,
                         color = DimText,
-                        modifier = revealed.padding(horizontal = 16.dp, vertical = 8.dp)
+                        modifier = blackout.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
             }
             itemsIndexed(dayPrograms) { index, program ->
                 if (index == focusIndex) {
                     Column {
-                        focusCard(program)
+                        if (showAbove) aboveFocus?.invoke()
+                        // The card's own buttons (star, SMS / e-mail) consume their taps first,
+                        // so only a double tap on the card itself lands here.
+                        Box(
+                            modifier = Modifier.pointerInput(Unit) {
+                                detectTapGestures(onDoubleTap = { currentOnFocusDoubleTap() })
+                            }
+                        ) {
+                            focusCard(program)
+                        }
                         Spacer(Modifier.height(8.dp))
                     }
                 } else {
-                    val expanded = expandedStart == program.start.time
+                    val rowExpanded = expandedStart == program.start.time
                     ScheduleRow(
                         program = program,
                         timeFormat = timeFormat,
                         isFuture = program.start.time > nowMs,
-                        expanded = expanded,
+                        expanded = rowExpanded,
+                        interactive = expanded,
                         onToggleExpanded = {
-                            expandedStart = if (expanded) null else program.start.time
+                            expandedStart = if (rowExpanded) null else program.start.time
                         },
                         showDescriptions = showDescriptions,
                         onTimeTravel = onTimeTravel,
                         isFavorite = isFavorite(program),
                         onToggleFavorite = { onToggleFavorite(program) },
-                        modifier = revealed
+                        modifier = blackout
                     )
                 }
             }
@@ -1756,6 +1748,7 @@ fun DaySchedule(
 private fun ScheduleDayHeader(
     dayLabel: String,
     isToday: Boolean,
+    interactive: Boolean,
     onDayChange: (Int) -> Unit,
     onJumpToday: () -> Unit,
     showDescriptions: Boolean,
@@ -1772,7 +1765,7 @@ private fun ScheduleDayHeader(
                 imageVector = Icons.Filled.ChevronLeft,
                 contentDescription = "Előző nap",
                 tint = DimText,
-                modifier = Modifier.size(22.dp).clickable { onDayChange(-1) }
+                modifier = Modifier.size(22.dp).clickable(enabled = interactive) { onDayChange(-1) }
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(dayLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -1783,7 +1776,7 @@ private fun ScheduleDayHeader(
                     Row(
                         modifier = Modifier
                             .background(Color(0xFF2A2A2A), RoundedCornerShape(8.dp))
-                            .clickable { onJumpToday() }
+                            .clickable(enabled = interactive) { onJumpToday() }
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1802,20 +1795,20 @@ private fun ScheduleDayHeader(
                 imageVector = Icons.Filled.ChevronRight,
                 contentDescription = "Következő nap",
                 tint = DimText,
-                modifier = Modifier.size(22.dp).clickable { onDayChange(1) }
+                modifier = Modifier.size(22.dp).clickable(enabled = interactive) { onDayChange(1) }
             )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onToggleDescriptions(!showDescriptions) },
+                .clickable(enabled = interactive) { onToggleDescriptions(!showDescriptions) },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Műsorleírások", fontSize = 13.sp, color = DimText)
             Switch(
                 checked = showDescriptions,
-                onCheckedChange = onToggleDescriptions,
+                onCheckedChange = onToggleDescriptions.takeIf { interactive },
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Cyan,
                     checkedTrackColor = Cyan.copy(alpha = 0.4f)
@@ -1835,6 +1828,7 @@ private fun ScheduleRow(
     timeFormat: SimpleDateFormat,
     isFuture: Boolean,
     expanded: Boolean,
+    interactive: Boolean,
     onToggleExpanded: () -> Unit,
     showDescriptions: Boolean,
     onTimeTravel: (Long) -> Unit,
@@ -1847,7 +1841,7 @@ private fun ScheduleRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onToggleExpanded() }
+                .clickable(enabled = interactive) { onToggleExpanded() }
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Top
         ) {
