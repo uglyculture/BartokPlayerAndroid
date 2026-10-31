@@ -1,38 +1,119 @@
 package com.bartokplayer
 
+import android.content.Context
 import android.content.SharedPreferences
+import android.util.AtomicFile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileNotFoundException
+import java.util.concurrent.Executors
 
-/** A starred program airing — a specific broadcast the user can replay from the archive. */
+/**
+ * A starred program airing — a specific broadcast the user can replay from the archive.
+ * [description] is the schedule's text for it (presenter, works played). null means "not known
+ * yet": favorites saved before descriptions were stored get it filled in from that day's schedule.
+ */
 data class Favorite(
     val title: String,
     val startMs: Long,
-    val endMs: Long
+    val endMs: Long,
+    val description: String? = null
 )
 
 /**
- * Persists favorites in SharedPreferences as a string set. Each entry is "start|end|title"
- * (start/end are numeric, so splitting on the first two '|' is unambiguous even if the title
- * contains '|').
+ * Persists favorites as a JSON array in `files/favorites.json`. Not SharedPreferences: with
+ * descriptions a hundred favorites run to hundreds of KB (a Notturno listing alone is ~4 KB), and
+ * prefs would rewrite all of that, plus every setting, on each change.
+ *
+ * Favorites used to be a prefs string set of "start|end|title"; the first load migrates them.
  */
 object FavoritesStore {
-    private const val KEY = "favorites"
+    private const val LEGACY_KEY = "favorites"
+    private const val FILE_NAME = "favorites.json"
 
-    fun load(prefs: SharedPreferences): List<Favorite> =
-        (prefs.getStringSet(KEY, emptySet()) ?: emptySet())
-            .mapNotNull { decode(it) }
-            .sortedByDescending { it.startMs }
+    // One thread, so saves land on disk in the order they were made.
+    private val writer = Executors.newSingleThreadExecutor()
 
-    fun save(prefs: SharedPreferences, favorites: List<Favorite>) {
-        prefs.edit().putStringSet(KEY, favorites.map { encode(it) }.toSet()).apply()
+    private fun file(context: Context) = AtomicFile(File(context.filesDir, FILE_NAME))
+
+    fun load(context: Context, prefs: SharedPreferences): List<Favorite> {
+        val file = file(context)
+        val stored = try {
+            decode(file.readFully().toString(Charsets.UTF_8))
+        } catch (_: FileNotFoundException) {
+            null
+        } catch (e: Exception) {
+            DebugLogger.w("FavoritesStore: unreadable $FILE_NAME: ${e.javaClass.simpleName}: ${e.message}")
+            null
+        }
+        val favorites = stored ?: loadLegacy(prefs).also { legacy ->
+            if (legacy.isNotEmpty()) {
+                // Synchronously, so the old key is only dropped once the new file really exists.
+                if (write(file, legacy)) prefs.edit().remove(LEGACY_KEY).apply()
+            }
+        }
+        // Start time is the identity everywhere (toggle, remove, list keys); keep it unique.
+        return favorites.distinctBy { it.startMs }.sortedByDescending { it.startMs }
     }
 
-    private fun encode(f: Favorite): String = "${f.startMs}|${f.endMs}|${f.title}"
-
-    private fun decode(s: String): Favorite? {
-        val parts = s.split("|", limit = 3)
-        if (parts.size < 3) return null
-        val start = parts[0].toLongOrNull() ?: return null
-        val end = parts[1].toLongOrNull() ?: return null
-        return Favorite(parts[2], start, end)
+    fun save(context: Context, favorites: List<Favorite>) {
+        val file = file(context)
+        val snapshot = favorites.toList()
+        writer.execute { write(file, snapshot) }
     }
+
+    private fun write(file: AtomicFile, favorites: List<Favorite>): Boolean {
+        val bytes = encode(favorites).toByteArray(Charsets.UTF_8)
+        val out = try { file.startWrite() } catch (e: Exception) {
+            DebugLogger.w("FavoritesStore: cannot write: ${e.message}")
+            return false
+        }
+        return try {
+            out.write(bytes)
+            file.finishWrite(out)
+            true
+        } catch (e: Exception) {
+            file.failWrite(out)
+            DebugLogger.w("FavoritesStore: write failed: ${e.message}")
+            false
+        }
+    }
+
+    private fun encode(favorites: List<Favorite>): String {
+        val array = JSONArray()
+        favorites.forEach { f ->
+            array.put(JSONObject().apply {
+                put("title", f.title)
+                put("start", f.startMs)
+                put("end", f.endMs)
+                if (f.description != null) put("description", f.description)
+            })
+        }
+        return array.toString()
+    }
+
+    private fun decode(json: String): List<Favorite> {
+        val array = JSONArray(json)
+        return (0 until array.length()).mapNotNull { i ->
+            val o = array.optJSONObject(i) ?: return@mapNotNull null
+            Favorite(
+                title = o.optString("title"),
+                startMs = o.optLong("start").takeIf { it > 0L } ?: return@mapNotNull null,
+                endMs = o.optLong("end"),
+                description = if (o.has("description")) o.optString("description") else null
+            )
+        }
+    }
+
+    // Legacy entries are "start|end|title"; start/end are numeric, so splitting on the first two
+    // '|' is unambiguous even if the title contains '|'.
+    private fun loadLegacy(prefs: SharedPreferences): List<Favorite> =
+        (prefs.getStringSet(LEGACY_KEY, emptySet()) ?: emptySet()).mapNotNull { s ->
+            val parts = s.split("|", limit = 3)
+            if (parts.size < 3) return@mapNotNull null
+            val start = parts[0].toLongOrNull() ?: return@mapNotNull null
+            val end = parts[1].toLongOrNull() ?: return@mapNotNull null
+            Favorite(parts[2], start, end)
+        }
 }

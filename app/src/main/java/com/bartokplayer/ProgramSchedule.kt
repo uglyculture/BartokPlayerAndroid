@@ -19,6 +19,44 @@ data class ProgramInfo(
     val description: String
 )
 
+/**
+ * Listener contacts a programme publishes in its description, e.g. Muzsikáló reggel:
+ * "SMS: 06-30-303-0160" and "e-mail: muzsikaloreggel@radio.hu" (plus "kinyerma@radio.hu" for its
+ * quiz segment). [smsNumber] is in international form for the sms: URI; [smsDisplay] as printed.
+ */
+data class ProgramContact(
+    val smsNumber: String?,
+    val smsDisplay: String?,
+    val emails: List<String>
+) {
+    val isEmpty: Boolean get() = smsNumber == null && emails.isEmpty()
+
+    companion object {
+        private val SMS_REGEX = Regex("""SMS\s*:\s*(\+?[\d][\d \-/]{5,}\d)""", RegexOption.IGNORE_CASE)
+        private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
+
+        fun from(description: String): ProgramContact {
+            val smsRaw = SMS_REGEX.find(description)?.groupValues?.get(1)?.trim()
+            val sms = smsRaw?.let { raw ->
+                val digits = raw.filter { it.isDigit() }
+                when {
+                    raw.startsWith("+") -> "+$digits"
+                    // Hungarian domestic trunk prefix 06 → +36, so it also works from a foreign SIM.
+                    digits.startsWith("06") -> "+36" + digits.substring(2)
+                    else -> digits
+                }
+            }
+            val emails = EMAIL_REGEX.findAll(description)
+                .map { it.value.trimEnd('.') }
+                .distinctBy { it.lowercase() }
+                .toList()
+            return ProgramContact(sms, smsRaw.takeIf { sms != null }, emails)
+        }
+    }
+}
+
+fun ProgramInfo.contact(): ProgramContact = ProgramContact.from(description)
+
 data class ScheduleInfo(
     val current: ProgramInfo?,
     val next: ProgramInfo?,

@@ -14,6 +14,7 @@ import android.os.PowerManager
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -25,6 +26,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import java.io.File
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -55,6 +57,15 @@ class PlaybackService : MediaSessionService() {
         const val KEY_START_MS = "startMs"        // TIME_TRAVEL arg: absolute epoch ms to start from
         const val KEY_IS_LIVE = "isLive"          // MediaMetadata extra: live vs AOD
         const val KEY_WINDOW_START = "windowStartMs" // MediaMetadata extra: AOD window start (epoch ms)
+        // Settings (shared with MainActivity).
+        const val PREFS_NAME = "bartok_prefs"
+        const val KEY_SIMPLE_BUFFERING = "simple_buffering"
+        // Simple buffering is the default. Read it through this constant everywhere — the service
+        // and the settings UI must agree, and a mismatch would show the switch in the wrong
+        // position. Users who explicitly toggled it keep their stored choice.
+        const val DEFAULT_SIMPLE_BUFFERING = true
+        // Progressive default is 3; a WiFi↔cellular handoff regularly outlasts that.
+        private const val LIVE_LOAD_RETRIES = 6
     }
 
     private var mediaSession: MediaSession? = null
@@ -80,12 +91,47 @@ class PlaybackService : MediaSessionService() {
     private var raceJob: Job? = null
     @Volatile private var inRetryState = false
     private var consecutiveRetryFailures = 0
+    private var stalledBufferChecks = 0
 
     // --- Playback source state ---
-    // LIVE/BUFFER_PAST read from the local DVR ring (LiveBuffer); ARCHIVE streams the AOD CDN.
-    private enum class PlaybackMode { LIVE, BUFFER_PAST, ARCHIVE }
+    // LIVE/BUFFER_PAST read from the local DVR ring (LiveBuffer); LIVE_DIRECT plays the stream URL
+    // straight from the network (simple buffering); ARCHIVE streams the AOD CDN.
+    private enum class PlaybackMode { LIVE, BUFFER_PAST, LIVE_DIRECT, ARCHIVE }
     @Volatile private var playbackMode = PlaybackMode.LIVE
     private fun isBufferMode() = playbackMode == PlaybackMode.LIVE || playbackMode == PlaybackMode.BUFFER_PAST
+    private fun isLiveMode() = playbackMode == PlaybackMode.LIVE || playbackMode == PlaybackMode.LIVE_DIRECT
+
+    // Wall-clock moment live last went quiet — paused, or held silent by a transient audio-focus
+    // loss such as a phone call. 0 while it plays. A plain resume would play out whatever ExoPlayer
+    // buffered back then (it keeps loading while paused, up to MAX_BUFFER_MS = 90s), and in simple
+    // mode the socket behind that buffer has usually been dropped by the server long since.
+    private var liveSilentSinceMs = 0L
+    // Shorter pauses resume in place (seamless, just time-shifted); longer ones re-open live.
+    private val liveResumeStaleMs = 30_000L
+
+    // --- Buffering strategy ---
+    // true (default) = simple: ExoPlayer plays the live URL directly. Low latency, no recorder and
+    //   no ring file; a network blip is audible, and each one buys a bigger cushion via the
+    //   AdaptiveLoadControl ladder. Rewinds have no ring to read, so they all go to the AOD archive.
+    // false = the DVR ring: one recorder feeds a local ring and playback runs a few tens of seconds
+    //   behind the write head, so recorder reconnects pass unheard — at the cost of that lead
+    //   showing up as latency. Also what makes sub-minute rewinds exact.
+    @Volatile private var simpleBuffering = DEFAULT_SIMPLE_BUFFERING
+    private lateinit var prefs: android.content.SharedPreferences
+    // Field (not a lambda passed inline): SharedPreferences keeps only a weak reference to the
+    // listener, so an unheld one is collected and the setting silently stops taking effect.
+    private val prefListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+            if (key != KEY_SIMPLE_BUFFERING) return@OnSharedPreferenceChangeListener
+            val enabled = p.getBoolean(KEY_SIMPLE_BUFFERING, DEFAULT_SIMPLE_BUFFERING)
+            if (enabled == simpleBuffering) return@OnSharedPreferenceChangeListener
+            simpleBuffering = enabled
+            DebugLogger.i("SETTINGS: simple buffering = $enabled")
+            // Re-enter live through the newly selected path so the change is audible immediately.
+            // ARCHIVE is unaffected (it never reads the ring), so leave it playing.
+            val player = mediaSession?.player ?: return@OnSharedPreferenceChangeListener
+            if (playbackMode != PlaybackMode.ARCHIVE && player.playWhenReady) goLive(player)
+        }
     // Absolute epoch time (ms) of the currently-loaded source's position 0.
     private var windowStartMs = 0L
     private var liveEdgeRunnable: Runnable? = null
@@ -107,6 +153,8 @@ class PlaybackService : MediaSessionService() {
     // (~4s for 1h, ~8s for 3h — enough to trip the buffering-stall check). Cap the window so far-back
     // jumps start quickly; extendAtLiveEdge re-anchors to keep playing past the window end.
     private val maxWindowMs = 45 * 60_000L
+    // Shortest AOD window worth building. Must stay comfortably above liveEdgeMinNewMs (30s).
+    private val minAodWindowMs = 120_000L
 
     private lateinit var adaptiveLoadControl: AdaptiveLoadControl
 
@@ -125,6 +173,11 @@ class PlaybackService : MediaSessionService() {
         DebugLogger.i("Loaded ${streamUrls.size} stream URLs:")
         streamUrls.forEachIndexed { i, url -> DebugLogger.i("  [$i] $url") }
 
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        simpleBuffering = prefs.getBoolean(KEY_SIMPLE_BUFFERING, DEFAULT_SIMPLE_BUFFERING)
+        prefs.registerOnSharedPreferenceChangeListener(prefListener)
+        DebugLogger.i("Buffering strategy: ${if (simpleBuffering) "SIMPLE (direct stream)" else "DVR ring"}")
+
         adaptiveLoadControl = AdaptiveLoadControl()
 
         // Single live downloader feeding a local ring; ExoPlayer reads it via livebuffer:// URIs.
@@ -138,7 +191,13 @@ class PlaybackService : MediaSessionService() {
         val dataSourceFactory = DvrDataSourceFactory(liveBuffer!!, DefaultHttpDataSource.Factory())
 
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(
+                // Retry a failed live load in place rather than surfacing an error that forces a
+                // full teardown: reconnecting the HTTP source keeps the player's buffer and
+                // position, which is the difference between a hiccup and a restart.
+                DefaultMediaSourceFactory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(LIVE_LOAD_RETRIES))
+            )
             .setLoadControl(adaptiveLoadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -165,15 +224,24 @@ class PlaybackService : MediaSessionService() {
                     DebugLogger.w("  Ignoring error: playWhenReady=false")
                     return
                 }
-                if (playbackMode == PlaybackMode.ARCHIVE) {
-                    DebugLogger.i("  AOD error — recovering at playhead")
-                    recoverAod(player)
-                    return
+                when (playbackMode) {
+                    PlaybackMode.ARCHIVE -> {
+                        DebugLogger.i("  AOD error — recovering at playhead")
+                        recoverAod(player)
+                    }
+                    // Simple mode: the socket *is* the playback source, so a network error means
+                    // reconnect — pick the best-responding URL and start over.
+                    PlaybackMode.LIVE_DIRECT -> {
+                        DebugLogger.i("  Direct stream error — restarting with URL race")
+                        restartWithRace(player)
+                    }
+                    // Buffer mode: local ring reads shouldn't network-error; re-open at the playhead
+                    // (the recorder owns live reconnects).
+                    else -> {
+                        DebugLogger.i("  Buffer error — re-opening at playhead")
+                        recoverBuffer(player)
+                    }
                 }
-                // Buffer mode: local ring reads shouldn't network-error; re-open at the playhead
-                // (the recorder owns live reconnects).
-                DebugLogger.i("  Buffer error — re-opening at playhead")
-                recoverBuffer(player)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -186,6 +254,19 @@ class PlaybackService : MediaSessionService() {
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
                         cancelStabilityReset()
+                        // A stall part-way into buffer playback is an audible break. Grow the live
+                        // lead so the next recorder reconnect passes unheard; a cold start
+                        // (position 0) isn't a break, which is what keeps play instant.
+                        if (isBufferMode() && player.playWhenReady && player.currentPosition > 0) {
+                            liveBuffer?.escalateLead()
+                        }
+                        // Same bargain in simple mode, minus the ring: the break is already silent,
+                        // so spend a little more of it and come back with a bigger cushion.
+                        if (playbackMode == PlaybackMode.LIVE_DIRECT && player.playWhenReady &&
+                            player.currentPosition > 0
+                        ) {
+                            adaptiveLoadControl.onStreamBreak()
+                        }
                         scheduleBufferingCheck(player)
                     }
                     Player.STATE_READY -> {
@@ -197,16 +278,23 @@ class PlaybackService : MediaSessionService() {
                         }
                         lastPlaybackReadyTime = now
                         playbackStartCount++
-                        DebugLogger.i("  Playback ready (#$playbackStartCount). Retry timer reset.")
+                        DebugLogger.i("  Playback ready (#$playbackStartCount)" +
+                                (liveBuffer?.let { " lead=${it.leadSeconds()}s" } ?: "") +
+                                ". Retry timer reset.")
                         retryStartTime = 0L
                         inRetryState = false
                         consecutiveRetryFailures = 0
+                        stalledBufferChecks = 0
                         scheduleStabilityReset()
                     }
                     Player.STATE_ENDED -> {
                         if (playbackMode == PlaybackMode.ARCHIVE) {
                             DebugLogger.i("  AOD reached end of window — extending at live edge")
                             extendAtLiveEdge(player)
+                        } else if (playbackMode == PlaybackMode.LIVE_DIRECT) {
+                            // A live stream only "ends" when the server closed the connection.
+                            DebugLogger.w("  Direct stream ENDED — restarting with URL race")
+                            restartWithRace(player)
                         } else {
                             // Ring reads block at the tail, so this only happens if the recorder went
                             // away. Re-open at the playhead.
@@ -239,9 +327,37 @@ class PlaybackService : MediaSessionService() {
                     if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
                         scheduleRecorderStop(player)
                     }
+                    if (isLiveMode() && liveSilentSinceMs == 0L) {
+                        liveSilentSinceMs = System.currentTimeMillis()
+                    }
                 } else {
                     // Playback (re)wanted — never let a pending stop kill the recorder now.
                     cancelRecorderStop()
+                    // Staleness was already judged by LiveResumePlayer before this resume got here.
+                    if (player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                        liveSilentSinceMs = 0L
+                    }
+                }
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                DebugLogger.i("onPlaybackSuppressionReasonChanged: $playbackSuppressionReason")
+                if (!player.playWhenReady) return
+                if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    // e.g. a phone call: playWhenReady stays true, so no pause event marks this.
+                    if (isLiveMode() && liveSilentSinceMs == 0L) {
+                        liveSilentSinceMs = System.currentTimeMillis()
+                    }
+                    return
+                }
+                // Focus is back. ExoPlayer resumes by itself — from the buffer it held before the
+                // call, which after a long call is minutes behind and its socket long dead.
+                if (liveResumeIsStale()) {
+                    DebugLogger.i("Suppression over after ${silentSeconds()}s — re-opening live " +
+                            "instead of the stale buffer")
+                    goLive(player)
+                } else {
+                    liveSilentSinceMs = 0L
                 }
             }
 
@@ -289,7 +405,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaSession = MediaSession.Builder(this, player)
+        mediaSession = MediaSession.Builder(this, LiveResumePlayer(player))
             .setSessionActivity(pendingIntent)
             .setCallback(SessionCallback())
             .build()
@@ -310,6 +426,7 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacksAndMessages(null)
         raceJob?.cancel()
         serviceScope.cancel()
+        if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         unregisterNetworkCallback()
         liveBuffer?.stop()
         mediaSession?.run {
@@ -414,7 +531,9 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        adaptiveLoadControl.onStreamBreak()
+        // Simple mode already escalated when the break became audible (STATE_BUFFERING); counting
+        // the restart too would climb the ladder twice for one event.
+        if (!simpleBuffering) adaptiveLoadControl.onStreamBreak()
 
         cancelBufferingTimeout()
         raceJob?.cancel()
@@ -462,6 +581,7 @@ class PlaybackService : MediaSessionService() {
     private fun scheduleBufferingCheck(player: Player) {
         cancelBufferingTimeout()
         val startBuffered = player.totalBufferedDuration
+        val startRingBytes = liveBuffer?.writtenBytes() ?: 0L
         bufferingTimeoutRunnable = Runnable {
             if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
                 val nowBuffered = player.totalBufferedDuration
@@ -469,16 +589,51 @@ class PlaybackService : MediaSessionService() {
                 if (progress >= minBufferProgressMs) {
                     DebugLogger.i("  Still buffering but data is arriving (+${progress}ms, " +
                             "buffered=${nowBuffered}ms) — continuing to wait.")
+                    stalledBufferChecks = 0
                     scheduleBufferingCheck(player)
                 } else {
                     DebugLogger.w("  Buffering stalled: only +${progress}ms over " +
                             "${bufferingProgressCheckMs}ms (buffered=${nowBuffered}ms).")
                     when (playbackMode) {
                         PlaybackMode.ARCHIVE -> recoverAod(player)
+                        // Simple mode has no ring to ride out the gap. A restart throws away the
+                        // cushion and costs a full reconnect, and ExoPlayer is retrying the load
+                        // in place meanwhile, so give it a second window before tearing down.
+                        PlaybackMode.LIVE_DIRECT -> {
+                            stalledBufferChecks++
+                            if (stalledBufferChecks >= 2) {
+                                stalledBufferChecks = 0
+                                DebugLogger.w("  Direct stream stalled twice — restarting with URL race")
+                                restartWithRace(player)
+                            } else {
+                                DebugLogger.i("  Direct stream stalled (window #$stalledBufferChecks) " +
+                                        "— letting the in-place retry try once more")
+                                scheduleBufferingCheck(player)
+                            }
+                        }
                         // Buffer underrun = the recorder is reconnecting; keep waiting rather than
                         // tearing down, playback resumes when the ring starts filling again.
                         else -> {
-                            DebugLogger.i("  Buffer underrun — waiting for recorder")
+                            // The player's own buffer stays flat while the ring rebuilds a raised
+                            // lead, so judge the recorder by the ring, not by the player. A growing
+                            // ring means it's alive and we're simply refilling.
+                            val ringGrewMs = ((liveBuffer?.writtenBytes() ?: 0L) - startRingBytes) *
+                                    1000L / LiveBuffer.BYTES_PER_SEC
+                            if (ringGrewMs >= minBufferProgressMs) {
+                                stalledBufferChecks = 0
+                                DebugLogger.i("  Buffer underrun but ring is filling (+${ringGrewMs}ms) " +
+                                        "— waiting for the lead to rebuild")
+                            } else {
+                                stalledBufferChecks++
+                                DebugLogger.i("  Buffer underrun, ring not growing " +
+                                        "(stalled window #$stalledBufferChecks) — waiting for recorder")
+                                // The recorder can sit on a half-open socket or a hung DNS/connect
+                                // long after the player ran dry; kick it rather than wait it out.
+                                if (stalledBufferChecks >= 2) {
+                                    stalledBufferChecks = 0
+                                    liveBuffer?.forceReconnect()
+                                }
+                            }
                             scheduleBufferingCheck(player)
                         }
                     }
@@ -495,6 +650,11 @@ class PlaybackService : MediaSessionService() {
      * a few isolated dropouts hours apart don't permanently inflate the required start buffer.
      */
     private fun scheduleStabilityReset() {
+        // Not in simple mode: that cushion was paid for in dead air the user already heard, and on a
+        // 1x-throttled stream it cannot be re-earned for free — dropping it after 30 stable seconds
+        // means paying the same silence again at the next blip. (LiveBuffer's lead likewise never
+        // de-escalates within a session.) A manual stop still resets it, via resetBuffer().
+        if (simpleBuffering) return
         cancelStabilityReset()
         stabilityResetRunnable = Runnable {
             adaptiveLoadControl.resetBuffer()
@@ -574,12 +734,22 @@ class PlaybackService : MediaSessionService() {
         // The archive isn't available right up to the present; requesting end=now 404s. Pull the
         // window end back behind the live edge, and keep start a bit before that so end > start.
         val liveEnd = System.currentTimeMillis() - liveLagMs
-        val start = targetAbsoluteMs.coerceAtMost(liveEnd - 5_000L)
+        // Pull the start back far enough that the window is worth loading. `end` is capped at the
+        // archive edge, so clamping start to just short of it collapsed both ends together and
+        // produced a 5-second file (field log 2026-08-19 15:15:18) that played out at once and then
+        // re-anchored every ~45s. extendAtLiveEdge only re-anchors without waiting when at least
+        // liveEdgeMinNewMs of new archive exists, and the reachable-new figure it sees equals the
+        // window length — so keeping the window well above that threshold is what makes AOD
+        // self-sustaining near the edge.
+        val start = targetAbsoluteMs.coerceAtMost(liveEnd - minAodWindowMs)
         // Cap the window so the CDN starts streaming quickly; extendAtLiveEdge continues past it.
         val end = min(start + maxWindowMs, liveEnd)
         val url = AodUrl.url(start, end)
         DebugLogger.i("loadAod: start=$start end=$end (window ${(end - start) / 1000}s) url=$url")
 
+        // The archive is a finite file the CDN serves faster than 1x, so it wants the ring
+        // profile's quick thresholds, not the live cushion ladder.
+        adaptiveLoadControl.setSimpleMode(false)
         // Keep the live recorder running so the buffer stays warm for an instant return to ÉLŐ.
         ensureRecorder()
         playbackMode = PlaybackMode.ARCHIVE
@@ -599,6 +769,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun ensureRecorder() {
+        // Simple buffering owns no ring — guarded here so every caller (goLive, loadAod, …) is
+        // covered by one check.
+        if (simpleBuffering) return
         // Starting the recorder implies we want it alive — drop any debounced stop still pending.
         cancelRecorderStop()
         liveBuffer?.ensureStarted()
@@ -622,9 +795,14 @@ class PlaybackService : MediaSessionService() {
         recorderStopRunnable = null
     }
 
-    /** Play "live" from the local ring (near the write head). */
+    /** Play "live" — from the local ring, or straight off the network in simple mode. */
     private fun goLive(player: Player) {
+        if (simpleBuffering) {
+            goLiveDirect(player)
+            return
+        }
         val lb = liveBuffer ?: return
+        adaptiveLoadControl.setSimpleMode(false)
         ensureRecorder()
         cancelLiveEdgeExtension()
         val open = lb.openEdge()
@@ -634,9 +812,29 @@ class PlaybackService : MediaSessionService() {
         playSource(player, createBufferMediaItem(open.uri, open.startMs, isLive = true))
     }
 
+    /**
+     * Simple buffering: hand the live URL to ExoPlayer directly. No recorder, no ring, no live lead
+     * — latency is just the player's start buffer, which is the whole point of this mode. The first
+     * URL is used rather than racing all of them, so pressing play is immediate; a failure falls
+     * through to [restartWithRace], which does pick the best-responding one.
+     */
+    private fun goLiveDirect(player: Player) {
+        val url = streamUrls.firstOrNull() ?: return
+        adaptiveLoadControl.setSimpleMode(true)
+        // Free the recorder and its socket — in this mode nothing reads the ring.
+        cancelRecorderStop()
+        liveBuffer?.stop()
+        cancelLiveEdgeExtension()
+        playbackMode = PlaybackMode.LIVE_DIRECT
+        windowStartMs = 0L
+        DebugLogger.i("goLiveDirect: simple buffering — playing $url directly")
+        playSource(player, createMediaItem(url))
+    }
+
     /** Play recent history from the local ring at an absolute time. */
     private fun playBufferAt(player: Player, targetMs: Long) {
         val lb = liveBuffer ?: return
+        adaptiveLoadControl.setSimpleMode(false)
         ensureRecorder()
         cancelLiveEdgeExtension()
         val open = lb.openAtTime(targetMs)
@@ -669,6 +867,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun playSource(player: Player, item: MediaItem) {
+        // A fresh source is by definition not stale. Cleared first: the playWhenReady=true below
+        // goes through LiveResumePlayer when [player] is the session's, and must not re-enter goLive.
+        liveSilentSinceMs = 0L
         cancelBufferingTimeout()
         raceJob?.cancel()
         inRetryState = false
@@ -703,7 +904,7 @@ class PlaybackService : MediaSessionService() {
         // If the playhead has caught up into the local ring's coverage, hand off to the DVR and ride
         // it smoothly to live — instead of fetching ever-smaller AOD windows that rebuffer every few
         // seconds near the edge (the "breaks every 8s" report).
-        if (liveBuffer?.hasTime(currentAbs) == true) {
+        if (!simpleBuffering && liveBuffer?.hasTime(currentAbs) == true) {
             DebugLogger.i("extendAtLiveEdge: caught ring coverage — handing off to DVR ring")
             playBufferAt(player, currentAbs)
             return
@@ -740,6 +941,44 @@ class PlaybackService : MediaSessionService() {
         liveEdgeRunnable = null
     }
 
+    private fun silentSeconds(): Long =
+        if (liveSilentSinceMs == 0L) 0L else (System.currentTimeMillis() - liveSilentSinceMs) / 1000L
+
+    /**
+     * True if resuming live now would play stale audio: it has been silent past [liveResumeStaleMs],
+     * or — ring mode — the recorder was stopped on pause, so the source behind the buffer is dead
+     * whatever the duration (resuming used to play the tail out, error, then recover to live).
+     */
+    private fun liveResumeIsStale(): Boolean {
+        if (liveSilentSinceMs == 0L || !isLiveMode()) return false
+        if (playbackMode == PlaybackMode.LIVE && liveBuffer?.isRunning() != true) return true
+        return System.currentTimeMillis() - liveSilentSinceMs >= liveResumeStaleMs
+    }
+
+    /**
+     * The player the session exposes, so every resume path — notification, lock screen, headset and
+     * Bluetooth buttons, the UI's MediaController — passes through here. A resume of stale live
+     * re-opens the live edge instead of continuing from the old buffer.
+     */
+    @OptIn(UnstableApi::class)
+    private inner class LiveResumePlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
+        override fun play() {
+            if (!reopenIfStale()) super.play()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (!playWhenReady || !reopenIfStale()) super.setPlayWhenReady(playWhenReady)
+        }
+
+        private fun reopenIfStale(): Boolean {
+            if (exo.playWhenReady || !liveResumeIsStale()) return false
+            DebugLogger.i("Resume after ${silentSeconds()}s paused (${playbackMode.name}) — " +
+                    "re-opening live instead of the stale buffer")
+            goLive(exo)
+            return true
+        }
+    }
+
     /** Handles the custom session commands sent by the UI (time-travel / go-live). */
     private inner class SessionCallback : MediaSession.Callback {
         override fun onConnect(
@@ -774,7 +1013,10 @@ class PlaybackService : MediaSessionService() {
                         // AOD to serve — playBufferAt clamps to the oldest buffered sample, so a short
                         // rewind right after going live plays from there instead of dropping into the
                         // AOD dead zone (the every-8s rebuffer loop). Older targets → archive.
-                        if (lb != null && (lb.hasTime(startMs) || startMs > now - ringPreferMs)) {
+                        // Simple buffering keeps no ring, so every rewind goes to the archive.
+                        if (!simpleBuffering && lb != null &&
+                            (lb.hasTime(startMs) || startMs > now - ringPreferMs)
+                        ) {
                             playBufferAt(player, startMs)
                         } else {
                             loadAod(player, startMs)
@@ -937,7 +1179,9 @@ class PlaybackService : MediaSessionService() {
     private class AdaptiveLoadControl : DefaultLoadControl(
         defaultAllocator,
         DEFAULT_MIN_BUFFER_MS,
-        DEFAULT_MAX_BUFFER_MS,
+        // Headroom above the largest live lead (45s): once the ring hands the lead over, it lives
+        // here, and the default 50s ceiling would clip it.
+        MAX_BUFFER_MS,
         DEFAULT_BUFFER_FOR_PLAYBACK_MS,
         DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
         DEFAULT_TARGET_BUFFER_BYTES,
@@ -948,6 +1192,7 @@ class PlaybackService : MediaSessionService() {
         companion object {
             private val defaultAllocator =
                 androidx.media3.exoplayer.upstream.DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
+            private const val MAX_BUFFER_MS = 90_000
             private const val STEP_US = 2_000_000L // +2 seconds per break
             private val INITIAL_PLAYBACK_US = Util.msToUs(DEFAULT_BUFFER_FOR_PLAYBACK_MS.toLong())
             private val INITIAL_REBUFFER_US = Util.msToUs(DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS.toLong())
@@ -956,18 +1201,52 @@ class PlaybackService : MediaSessionService() {
             // buffer climb past what could ever be buffered before the stall check fired, producing an
             // unrecoverable restart loop.
             private val MAX_START_BUFFER_US = Util.msToUs(10_000L)
+
+            // --- Simple buffering ---
+            // Measured on both mr3hq and mr3 (2026-08-19): the servers hand out ~1.5s of burst on
+            // connect and then throttle to exactly 1x forever. So the cushion the player carries is
+            // fixed at whatever it waited for *before* starting — it cannot grow during playback,
+            // any more than the ring's lead can. ExoPlayer's stock 2.5s start therefore meant a
+            // permanent 2.5s cushion, which a WiFi↔cellular handoff blows straight through.
+            //
+            // A rebuffer is silence we are already paying for, so that is when we buy more: each
+            // audible break climbs this ladder and the new cushion is held for the rest of the
+            // session. First play stays near-instant — the low latency is the point of this mode.
+            private val SIMPLE_START_US = Util.msToUs(3_000L)
+            private val SIMPLE_REBUFFER_LADDER_US = longArrayOf(
+                Util.msToUs(8_000L), Util.msToUs(16_000L), Util.msToUs(25_000L)
+            )
         }
 
         @Volatile
         private var breakCount = 0
+        @Volatile
+        private var simpleMode = false
         private var lastDiagLogMs = 0L
+
+        /** Switch between the DVR-ring numbers and the simple-buffering ladder. */
+        fun setSimpleMode(enabled: Boolean) {
+            if (simpleMode == enabled) return
+            simpleMode = enabled
+            breakCount = 0
+            DebugLogger.i("ADAPTIVE: ${if (enabled) "simple" else "ring"} buffering profile")
+        }
+
+        /** Cushion required to resume after a break, in simple mode. */
+        private fun simpleRebufferUs(): Long =
+            SIMPLE_REBUFFER_LADDER_US[(breakCount - 1).coerceIn(0, SIMPLE_REBUFFER_LADDER_US.size - 1)]
 
         fun onStreamBreak() {
             breakCount++
-            val cappedUs = min(INITIAL_PLAYBACK_US + breakCount * STEP_US, MAX_START_BUFFER_US)
-            DebugLogger.i("ADAPTIVE: Stream break #$breakCount — " +
-                    "playback start buffer now: ${cappedUs / 1_000_000.0}s " +
-                    "(cap ${MAX_START_BUFFER_US / 1_000_000}s)")
+            if (simpleMode) {
+                DebugLogger.i("ADAPTIVE: break #$breakCount — cushion after resume now " +
+                        "${simpleRebufferUs() / 1_000_000.0}s (this is also the added latency)")
+            } else {
+                val cappedUs = min(INITIAL_PLAYBACK_US + breakCount * STEP_US, MAX_START_BUFFER_US)
+                DebugLogger.i("ADAPTIVE: Stream break #$breakCount — " +
+                        "playback start buffer now: ${cappedUs / 1_000_000.0}s " +
+                        "(cap ${MAX_START_BUFFER_US / 1_000_000}s)")
+            }
         }
 
         fun resetBuffer() {
@@ -981,11 +1260,20 @@ class PlaybackService : MediaSessionService() {
             val bufferedDurationUs = Util.getPlayoutDurationForMediaDuration(
                 parameters.bufferedDurationUs, parameters.playbackSpeed
             )
-            val adaptivePlaybackUs = min(INITIAL_PLAYBACK_US + breakCount * STEP_US, MAX_START_BUFFER_US)
-            val adaptiveRebufferUs = min(INITIAL_REBUFFER_US + breakCount * STEP_US, MAX_START_BUFFER_US)
-            var minBufferDurationUs = if (parameters.rebuffering) adaptiveRebufferUs else adaptivePlaybackUs
-            if (parameters.targetLiveOffsetUs != C.TIME_UNSET) {
-                minBufferDurationUs = min(parameters.targetLiveOffsetUs / 2, minBufferDurationUs)
+            var minBufferDurationUs: Long
+            if (simpleMode) {
+                minBufferDurationUs =
+                    if (parameters.rebuffering) simpleRebufferUs() else SIMPLE_START_US
+                // Deliberately skipping the targetLiveOffset clamp below: it is meant for HLS/DASH
+                // live windows, and halving a cushion we just paid for in dead air would undo the
+                // entire point of the ladder.
+            } else {
+                val adaptivePlaybackUs = min(INITIAL_PLAYBACK_US + breakCount * STEP_US, MAX_START_BUFFER_US)
+                val adaptiveRebufferUs = min(INITIAL_REBUFFER_US + breakCount * STEP_US, MAX_START_BUFFER_US)
+                minBufferDurationUs = if (parameters.rebuffering) adaptiveRebufferUs else adaptivePlaybackUs
+                if (parameters.targetLiveOffsetUs != C.TIME_UNSET) {
+                    minBufferDurationUs = min(parameters.targetLiveOffsetUs / 2, minBufferDurationUs)
+                }
             }
             val shouldStart = minBufferDurationUs <= 0 || bufferedDurationUs >= minBufferDurationUs
             // shouldStartPlayback is polled ~100x/sec; throttle the diagnostic to once a second so it

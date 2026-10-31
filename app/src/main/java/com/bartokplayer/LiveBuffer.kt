@@ -41,7 +41,11 @@ class LiveBuffer(
         val RING_BYTES = RING_SECONDS * BYTES_PER_SEC     // ~36 MB
         private const val SAFETY_SECONDS = 30L            // keep the read head this far from the overwrite frontier
         private val USABLE_BYTES = RING_BYTES - SAFETY_SECONDS * BYTES_PER_SEC
-        private const val PREBUFFER_SECONDS = 4L          // start "live" this far behind the write head
+        // How far behind the write head "live" plays. The lead is the only thing that makes a
+        // recorder reconnect inaudible, and it survives stalls (the recorder only ever appends, so
+        // the reader stays the same number of *bytes* behind). It starts at ~0 so pressing play is
+        // instant, and escalates after each audible break — see [escalateLead].
+        private val LEAD_SECONDS = longArrayOf(4L, 20L, 45L)
         private const val MARK_INTERVAL_BYTES = BYTES_PER_SEC // add a time mark ~once per second
     }
 
@@ -56,6 +60,9 @@ class LiveBuffer(
     private var writer: RandomAccessFile? = null
     private val marks = ArrayDeque<Mark>()
     private var lastMarkByte = -MARK_INTERVAL_BYTES
+    @Volatile private var leadIndex = 0
+    private var refillTargetBytes = 0L              // one-shot: hold reads back until the lead is rebuilt
+    @Volatile private var activeConnection: HttpURLConnection? = null
 
     /** Absolute time (ms) corresponding to a logical byte position, via the (byte,time) index. */
     fun timeAtLogical(pos: Long): Long = lock.withLock {
@@ -83,9 +90,42 @@ class LiveBuffer(
         return m.wallMs + ((pos - m.byte) * 1000L) / BYTES_PER_SEC
     }
 
-    /** Open spec for "live": near the write head, with a small prebuffer. */
+    /** Current live lead in seconds — how far behind the write head "live" plays. */
+    fun leadSeconds(): Long = LEAD_SECONDS[leadIndex]
+
+    /** Total bytes recorded so far. Lets the player tell "recorder dead" from "ring still filling". */
+    fun writtenBytes(): Long = writePos
+
+    /**
+     * Grow the live lead after an audible break, and arm a one-shot refill so the stall we're
+     * already in rebuilds the ring to the new lead before playback resumes. Costs one longer
+     * silence now in exchange for absorbing every recorder gap shorter than the new lead for the
+     * rest of the session. Returns false once the ladder is exhausted.
+     */
+    fun escalateLead(): Boolean {
+        if (leadIndex >= LEAD_SECONDS.size - 1) return false
+        leadIndex++
+        lock.withLock { refillTargetBytes = leadSeconds() * BYTES_PER_SEC }
+        DebugLogger.i("LiveBuffer: live lead raised to ${leadSeconds()}s — rebuilding buffer before resume")
+        return true
+    }
+
+    /**
+     * Drop the recorder's current connection so [recordLoop] reconnects immediately. The player
+     * calls this when it has been starved across two check windows *and* the ring stopped growing:
+     * a half-open socket or a hung DNS/connect can outlast the read timeout by a long way.
+     */
+    fun forceReconnect() {
+        val conn = activeConnection ?: return
+        DebugLogger.w("LiveBuffer: forcing recorder reconnect")
+        // Off the caller's thread: this is invoked from the player callback on main, and closing a
+        // socket that is mid-handshake is not guaranteed to return promptly.
+        Thread({ try { conn.disconnect() } catch (_: Exception) {} }, "LiveBufferKick").start()
+    }
+
+    /** Open spec for "live": [leadSeconds] behind the write head (clamped to what the ring holds). */
     fun openEdge(): Open = lock.withLock {
-        val byte = max(floorByteLocked(), writePos - PREBUFFER_SECONDS * BYTES_PER_SEC).coerceAtLeast(0L)
+        val byte = max(floorByteLocked(), writePos - leadSeconds() * BYTES_PER_SEC).coerceAtLeast(0L)
         Open(uriFor(byte), timeAtLogicalLocked(byte))
     }
 
@@ -119,6 +159,9 @@ class LiveBuffer(
             writePos = 0L
             marks.clear()
             lastMarkByte = -MARK_INTERVAL_BYTES
+            // A fresh ring has nothing to hold back for; a stale latch here would stall the first
+            // play by a full lead, which is exactly the instant start we want to keep.
+            refillTargetBytes = 0L
         }
         writer = RandomAccessFile(ringFile, "rw")   // creates the file
         running = true
@@ -151,8 +194,12 @@ class LiveBuffer(
             try {
                 conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 8000
-                    readTimeout = 12000
+                    // A healthy 320 kbps stream delivers a 32 KB chunk roughly every 0.8s, so 5s of
+                    // silence is already conclusively dead. The old 12s meant every stalled socket
+                    // cost 12s of ring starvation before the reconnect even started.
+                    readTimeout = 5000
                 }
+                activeConnection = conn
                 conn.connect()
                 if (conn.responseCode !in 200..299) {
                     DebugLogger.w("LiveBuffer: connect ${conn.responseCode} for $url")
@@ -172,6 +219,7 @@ class LiveBuffer(
             } catch (ex: Exception) {
                 DebugLogger.w("LiveBuffer: recorder error: ${ex.javaClass.simpleName}: ${ex.message}")
             } finally {
+                activeConnection = null
                 try { conn?.disconnect() } catch (_: Exception) {}
             }
             if (running) {
@@ -251,7 +299,11 @@ class LiveBuffer(
             if (length == 0) return 0
             val avail: Int
             lock.withLock {
-                while (writePos - readPos <= 0L) {
+                // Normally deliver the moment any byte is ahead of us. After an escalation the
+                // latch holds playback back until the ring has rebuilt the new lead — that pause is
+                // what creates the cushion, since recorder and player both run at exactly 1x and a
+                // lead can only ever be bought with a wait.
+                while (writePos - readPos < max(1L, refillTargetBytes)) {
                     if (closed || !running) throw InterruptedIOException("livebuffer closed")
                     try {
                         dataAvailable.await(500, TimeUnit.MILLISECONDS)
@@ -260,6 +312,7 @@ class LiveBuffer(
                         throw InterruptedIOException("interrupted")
                     }
                 }
+                refillTargetBytes = 0L
                 // Don't let the read head fall behind the overwrite frontier.
                 val floor = floorByteLocked()
                 if (readPos < floor) readPos = floor
@@ -311,18 +364,38 @@ class DvrDataSourceFactory(
         }
 
         override fun open(dataSpec: DataSpec): Long {
-            active = if (dataSpec.uri.scheme == LiveBuffer.SCHEME) {
+            val isRing = dataSpec.uri.scheme == LiveBuffer.SCHEME
+            active = if (isRing) {
                 liveBuffer.createDataSource().also { ds -> listeners.forEach { ds.addTransferListener(it) } }
             } else {
                 http
             }
-            return active!!.open(dataSpec)
+            val result = active!!.open(dataSpec)
+            if (!isRing) {
+                // Confirms the icy-metaint header survives this wrapper, which is what lets
+                // ExoPlayer install IcyDataSource and strip the interleaved metadata blocks.
+                val metaint = active!!.responseHeaders["icy-metaint"]?.firstOrNull()
+                DebugLogger.d("DispatchingDataSource: http open, icy-metaint=${metaint ?: "none"}")
+            }
+            return result
         }
 
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
             active!!.read(buffer, offset, length)
 
         override fun getUri(): Uri? = active?.uri
+
+        /**
+         * Must delegate. ExoPlayer's ProgressiveMediaPeriod always requests `Icy-MetaData: 1`, and
+         * the Bartók Icecast servers answer by interleaving a metadata block into the audio every
+         * `icy-metaint` bytes (measured: 8192, i.e. every 0.2s). ExoPlayer strips those with
+         * IcyDataSource — but only if it can *see* the `icy-metaint` response header through this
+         * wrapper. Falling back to DataSource's empty default meant the 33 metadata bytes were
+         * decoded as MP3, corrupting five frames a second. The ring path never hit this because its
+         * recorder uses a plain HttpURLConnection that doesn't ask for metadata.
+         */
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            active?.responseHeaders ?: emptyMap()
 
         override fun close() {
             active?.close()

@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -20,15 +21,21 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -52,15 +59,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -69,15 +81,21 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -88,6 +106,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -104,15 +128,31 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaMetadata
@@ -123,8 +163,10 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
+import kotlin.math.abs
 
 /** A saved point to resume archive (AOD) playback from, restored on the next app launch. */
 data class ArchiveResume(val positionMs: Long, val title: String)
@@ -169,7 +211,7 @@ class MainActivity : ComponentActivity() {
                 val scheduleCache = remember { androidx.compose.runtime.mutableStateMapOf<String, List<ProgramInfo>>() }
                 var playPrograms by remember { mutableStateOf<List<ProgramInfo>>(emptyList()) }
                 var listDayOffset by remember { mutableIntStateOf(0) }
-                var favorites by remember { mutableStateOf(FavoritesStore.load(prefs)) }
+                var favorites by remember { mutableStateOf(FavoritesStore.load(this@MainActivity, prefs)) }
                 // Time-travel (AOD) state, mirrored from the service via MediaMetadata extras.
                 var isLive by remember { mutableStateOf(true) }
                 var windowStartMs by remember { mutableLongStateOf(0L) }
@@ -204,6 +246,15 @@ class MainActivity : ComponentActivity() {
                 var autoConnectBt by remember { mutableStateOf(prefs.getBoolean("auto_connect_bt", false)) }
                 var autoStartPlay by remember { mutableStateOf(prefs.getBoolean("auto_start_play", false)) }
                 var showListDescriptions by remember { mutableStateOf(prefs.getBoolean("show_list_descriptions", true)) }
+                // Buffering strategy. The service watches this key and re-enters live on change.
+                var simpleBuffering by remember {
+                    mutableStateOf(
+                        prefs.getBoolean(
+                            PlaybackService.KEY_SIMPLE_BUFFERING,
+                            PlaybackService.DEFAULT_SIMPLE_BUFFERING
+                        )
+                    )
+                }
                 var showBtPicker by remember { mutableStateOf(false) }
                 // Battery-optimization exemption keeps the background service from being killed
                 // (the logs showed ~daily process restarts). Prompt once, unless already exempt or
@@ -298,6 +349,33 @@ class MainActivity : ComponentActivity() {
                 val playDayMs = if (isLive) nowMs else playheadMs
                 LaunchedEffect(dayKey(playDayMs)) {
                     playPrograms = programsForDay(if (isLive) System.currentTimeMillis() else playheadMs)
+                }
+
+                // Favorites saved before descriptions were stored: fill them in from their day's
+                // schedule, one fetch per day. Once per entry — a program found without a description
+                // is saved as "" — while a failed fetch (offline) leaves it for the next launch.
+                LaunchedEffect(Unit) {
+                    delay(5_000L)   // let playback and today's schedule go first
+                    val days = favorites.filter { it.description == null }.groupBy { dayKey(it.startMs) }
+                    for ((_, dayFavs) in days) {
+                        val programs = ProgramSchedule.fetch(java.util.Date(dayFavs.first().startMs)).programs
+                        if (programs.isEmpty()) continue
+                        // Match on title too: the schedule gets revised after the fact (a 12:00:00
+                        // Népzene later reads 12:04:49), and whatever now starts at the old time is a
+                        // different program. Same title, nearest start (within an hour) wins.
+                        val found = dayFavs.associate { f ->
+                            f.startMs to (programs
+                                .filter { it.title == f.title && abs(it.start.time - f.startMs) <= 3_600_000L }
+                                .minByOrNull { abs(it.start.time - f.startMs) }
+                                ?.description ?: "")
+                        }
+                        // Re-read the state: the user may have starred/removed some meanwhile.
+                        favorites = favorites.map { f ->
+                            if (f.description == null) found[f.startMs]?.let { f.copy(description = it) } ?: f
+                            else f
+                        }
+                        FavoritesStore.save(this@MainActivity, favorites)
+                    }
                 }
 
                 // Populate the cache for the shown day and prefetch its neighbours so swiping animates
@@ -498,6 +576,12 @@ class MainActivity : ComponentActivity() {
                     autoConnectBt = autoConnectBt,
                     autoStartPlay = autoStartPlay,
                     showListDescriptions = showListDescriptions,
+                    simpleBuffering = simpleBuffering,
+                    onSimpleBufferingToggle = { enabled ->
+                        simpleBuffering = enabled
+                        // The service's pref listener does the switching; nothing to send here.
+                        prefs.edit().putBoolean(PlaybackService.KEY_SIMPLE_BUFFERING, enabled).apply()
+                    },
                     onAutoConnectBtToggle = { enabled ->
                         autoConnectBt = enabled
                         prefs.edit().putBoolean("auto_connect_bt", enabled).apply()
@@ -631,6 +715,19 @@ class MainActivity : ComponentActivity() {
                     getDayLabel = getDayLabel,
                     onDayChange = { delta -> listDayOffset = (listDayOffset + delta).coerceIn(-185, 14) },
                     onJumpToday = { listDayOffset = 0 },
+                    onShowPlayDay = {
+                        // Open the list on the day of what's playing, so it can focus that program.
+                        val focusMs = if (isLive) System.currentTimeMillis() else playheadMs
+                        val target = dayKey(focusMs)
+                        val estimate = java.time.temporal.ChronoUnit.DAYS.between(
+                            java.time.LocalDate.now(budapestTz.toZoneId()),
+                            java.time.Instant.ofEpochMilli(focusMs).atZone(budapestTz.toZoneId()).toLocalDate()
+                        ).toInt()
+                        // dayMsFor() adds whole 24h steps, which a DST day can push one date over.
+                        listDayOffset = (listOf(estimate, estimate - 1, estimate + 1)
+                            .firstOrNull { dayKey(dayMsFor(it)) == target }
+                            ?: estimate).coerceIn(-185, 14)
+                    },
                     onTimeTravel = { startMs ->
                         // Optimistic UI update: MediaMetadata.equals() ignores the extras bundle, so
                         // onMediaMetadataChanged does NOT fire on AOD→AOD jumps (title/artist are
@@ -680,13 +777,21 @@ class MainActivity : ComponentActivity() {
                         favorites = if (favorites.any { it.startMs == program.start.time }) {
                             favorites.filterNot { it.startMs == program.start.time }
                         } else {
-                            favorites + Favorite(program.title, program.start.time, program.end.time)
+                            favorites + Favorite(
+                                program.title, program.start.time, program.end.time, program.description
+                            )
                         }.sortedByDescending { it.startMs }
-                        FavoritesStore.save(prefs, favorites)
+                        FavoritesStore.save(this@MainActivity, favorites)
                     },
                     onRemoveFavorite = { fav ->
                         favorites = favorites.filterNot { it.startMs == fav.startMs }
-                        FavoritesStore.save(prefs, favorites)
+                        FavoritesStore.save(this@MainActivity, favorites)
+                    },
+                    onRestoreFavorite = { fav ->
+                        if (favorites.none { it.startMs == fav.startMs }) {
+                            favorites = (favorites + fav).sortedByDescending { it.startMs }
+                            FavoritesStore.save(this@MainActivity, favorites)
+                        }
                     },
                     onShareFavorite = { fav -> shareFavorite(fav) }
                 )
@@ -904,6 +1009,8 @@ fun BartokPlayerScreen(
     autoConnectBt: Boolean,
     autoStartPlay: Boolean,
     showListDescriptions: Boolean,
+    simpleBuffering: Boolean,
+    onSimpleBufferingToggle: (Boolean) -> Unit,
     onAutoConnectBtToggle: (Boolean) -> Unit,
     onAutoStartPlayToggle: (Boolean) -> Unit,
     onShowListDescriptionsToggle: (Boolean) -> Unit,
@@ -921,6 +1028,7 @@ fun BartokPlayerScreen(
     getDayLabel: (Int) -> String,
     onDayChange: (Int) -> Unit,
     onJumpToday: () -> Unit,
+    onShowPlayDay: () -> Unit,
     onTimeTravel: (Long) -> Unit,
     onGoLive: () -> Unit,
     onSeekBy: (Long) -> Unit,
@@ -931,21 +1039,69 @@ fun BartokPlayerScreen(
     isFavorite: (ProgramInfo) -> Boolean,
     onToggleFavorite: (ProgramInfo) -> Unit,
     onRemoveFavorite: (Favorite) -> Unit,
+    onRestoreFavorite: (Favorite) -> Unit,
     onShareFavorite: (Favorite) -> Unit
 ) {
     var showSettings by remember { mutableStateOf(false) }
     var showFavorites by remember { mutableStateOf(false) }
-    // The full day schedule is hidden by default; sliding up on the handle reveals it.
-    var scheduleExpanded by remember { mutableStateOf(false) }
 
-    if (showFavorites) {
-        FavoritesDialog(
-            favorites = favorites,
-            onPlay = { fav -> showFavorites = false; onTimeTravel(fav.startMs) },
-            onRemove = onRemoveFavorite,
-            onShare = onShareFavorite,
-            onDismiss = { showFavorites = false }
-        )
+    // The program the top card shows: when time-shifted, the one at the playhead; live → the
+    // schedule's current program.
+    val playingProgram = if (isLive) currentProgram
+        else ProgramSchedule.programAt(playPrograms, playheadMs)
+
+    // Default view is that one program. The full day schedule is the same view zoomed out: its list
+    // opens with the current program's card exactly where it already was (same card, same scroll
+    // offset), and only the programs around it fade in — as if they had been there all along.
+    var scheduleExpanded by remember { mutableStateOf(false) }
+    val nowScroll = rememberScrollState()
+    // A different program (boundary passed, or picked from the list) starts at the top of its card.
+    LaunchedEffect(playingProgram?.start) { nowScroll.scrollTo(0) }
+    val scheduleReveal = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val setScheduleExpanded: (Boolean) -> Unit = { expand ->
+        if (expand) {
+            if (!scheduleExpanded) {
+                onShowPlayDay()
+                scheduleExpanded = true
+            }
+            // Cancels a collapse still fading out, so its "scheduleExpanded = false" never runs.
+            scope.launch { scheduleReveal.animateTo(1f, tween(220)) }
+        } else if (scheduleExpanded) {
+            scope.launch {
+                scheduleReveal.animateTo(0f, tween(160))
+                scheduleExpanded = false
+            }
+        }
+    }
+    BackHandler(enabled = scheduleExpanded) { setScheduleExpanded(false) }
+
+    // Swiping up or down on the single-program view opens the schedule. Only the drag left over
+    // once the card's own scrolling is exhausted counts, so a long description still scrolls first.
+    val pullToExpandPx = with(LocalDensity.current) { 48.dp.toPx() }
+    val currentSetExpanded by rememberUpdatedState(setScheduleExpanded)
+    val expandOnPull = remember(pullToExpandPx) {
+        object : NestedScrollConnection {
+            var pulled = 0f
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source != NestedScrollSource.UserInput || available.y == 0f) return Offset.Zero
+                pulled += available.y
+                if (abs(pulled) >= pullToExpandPx) {
+                    pulled = 0f
+                    currentSetExpanded(true)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                pulled = 0f
+                return Velocity.Zero
+            }
+        }
     }
 
     if (showSettings) {
@@ -953,8 +1109,10 @@ fun BartokPlayerScreen(
             autoStartPlay = autoStartPlay,
             autoConnectBt = autoConnectBt,
             btDeviceName = btDeviceName,
+            simpleBuffering = simpleBuffering,
             onAutoStartPlayToggle = onAutoStartPlayToggle,
             onAutoConnectBtToggle = onAutoConnectBtToggle,
+            onSimpleBufferingToggle = onSimpleBufferingToggle,
             onChangeBtDevice = onChangeBtDevice,
             onDismiss = { showSettings = false }
         )
@@ -970,77 +1128,74 @@ fun BartokPlayerScreen(
                 .statusBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-          // Scrollable content sits above the fixed playback bar (weight fills remaining height).
-          Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(top = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-          ) {
-            // Resume-last-archive offer (#3): shown only when idle (not already playing live) and a
-            // saved archive point exists.
-            if (resumeArchive != null && isLive && !playingActive) {
-                ResumeArchiveCard(
-                    resume = resumeArchive,
-                    onResume = onResumeArchive,
-                    onDismiss = onDismissResume
-                )
-                Spacer(Modifier.height(16.dp))
-            }
-
-            // Upper region shows only the current program. When time-shifted, that's the program at
-            // the playhead; live → the schedule's current program.
-            val playingProgram = if (isLive) currentProgram
-                else ProgramSchedule.programAt(playPrograms, playheadMs)
-
-            if (playingProgram != null) {
-                ProgramCard(
-                    label = if (isLive) "Most" else "Most szól",
-                    program = playingProgram,
-                    accentColor = YellowAccent,
-                    isFavorite = isFavorite(playingProgram),
-                    onToggleFavorite = { onToggleFavorite(playingProgram) }
+          // Content area above the fixed playback bar (weight fills the remaining height).
+          Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val nowCard: @Composable (ProgramInfo) -> Unit = { program ->
+                NowProgramCard(
+                    program = program,
+                    isLive = isLive,
+                    nowMs = nowMs,
+                    isFavorite = isFavorite(program),
+                    onToggleFavorite = { onToggleFavorite(program) }
                 )
             }
-
-            Spacer(Modifier.height(8.dp))
-
-            // Slide the handle up (or tap) to reveal the full day schedule.
-            ScheduleRevealHandle(
-                expanded = scheduleExpanded,
-                onSetExpanded = { scheduleExpanded = it }
-            )
-
-            AnimatedVisibility(visible = scheduleExpanded) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(8.dp))
-                    SchedulePanel(
-                        isLive = isLive,
-                        playheadMs = playheadMs,
-                        nowMs = nowMs,
-                        playPrograms = playPrograms,
-                        listDayOffset = listDayOffset,
-                        getDayPrograms = getDayPrograms,
-                        getDayLabel = getDayLabel,
-                        onDayChange = onDayChange,
-                        onJumpToday = onJumpToday,
-                        onTimeTravel = onTimeTravel,
-                        isFavorite = isFavorite,
-                        onToggleFavorite = onToggleFavorite,
-                        showDescriptions = showListDescriptions,
-                        onToggleDescriptions = onShowListDescriptionsToggle
-                    )
-                    Spacer(Modifier.height(16.dp))
+            if (!scheduleExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(expandOnPull)
+                        .verticalScroll(nowScroll)
+                        .padding(horizontal = 24.dp)
+                        .padding(top = 10.dp, bottom = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Resume-last-archive offer (#3): shown only when idle (not already playing
+                    // live) and a saved archive point exists.
+                    if (resumeArchive != null && isLive && !playingActive) {
+                        ResumeArchiveCard(
+                            resume = resumeArchive,
+                            onResume = onResumeArchive,
+                            onDismiss = onDismissResume
+                        )
+                        Spacer(Modifier.height(16.dp))
+                    }
+                    if (playingProgram != null) nowCard(playingProgram)
                 }
+            } else {
+                DaySchedule(
+                    focusProgram = playingProgram,
+                    focusMs = if (isLive) nowMs else playheadMs,
+                    // The resume card isn't part of the list, so the card's offset only carries
+                    // over when nothing sat above it.
+                    focusScrollOffset = if (resumeArchive != null && isLive && !playingActive) 0
+                        else nowScroll.value,
+                    reveal = { scheduleReveal.value },
+                    nowMs = nowMs,
+                    listDayOffset = listDayOffset,
+                    getDayPrograms = getDayPrograms,
+                    getDayLabel = getDayLabel,
+                    onDayChange = onDayChange,
+                    onJumpToday = onJumpToday,
+                    // Picking a program to play zooms back in on it.
+                    onTimeTravel = { ms ->
+                        onTimeTravel(ms)
+                        setScheduleExpanded(false)
+                    },
+                    isFavorite = isFavorite,
+                    onToggleFavorite = onToggleFavorite,
+                    showDescriptions = showListDescriptions,
+                    onToggleDescriptions = onShowListDescriptionsToggle,
+                    focusCard = nowCard
+                )
             }
-          }  // end scrollable content
+          }  // end content area
 
             // Fixed bottom bar: utilities + scrubber + transport, over a faint logo watermark.
             PlaybackBar(
+                scheduleExpanded = scheduleExpanded,
+                onSetScheduleExpanded = setScheduleExpanded,
                 isLive = isLive,
+                simpleBuffering = simpleBuffering,
                 isPlaying = isPlaying,
                 isBuffering = isBuffering,
                 playheadMs = playheadMs,
@@ -1063,15 +1218,34 @@ fun BartokPlayerScreen(
                 onSleepTimer = onSleepTimer
             )
         }
+
+        // Favorites: a full page over everything (Surface stacks its children like a Box).
+        AnimatedVisibility(
+            visible = showFavorites,
+            enter = slideInVertically { it / 8 } + fadeIn(),
+            exit = slideOutVertically { it / 8 } + fadeOut()
+        ) {
+            FavoritesScreen(
+                favorites = favorites,
+                nowMs = nowMs,
+                onPlay = { fav -> showFavorites = false; onTimeTravel(fav.startMs) },
+                onRemove = onRemoveFavorite,
+                onRestore = onRestoreFavorite,
+                onShare = onShareFavorite,
+                onDismiss = { showFavorites = false }
+            )
+        }
     }
 }
 
 /**
- * Grabber that reveals/hides the full day schedule. Tap toggles; a vertical drag up expands and a
- * drag down collapses, so the schedule "slides" out from under the current-program view.
+ * "Teljes műsor" toggle along the top edge of the fixed bottom bar, like a sheet handle. Tap
+ * toggles; a vertical drag up expands and a drag down collapses.
  */
 @Composable
 fun ScheduleRevealHandle(expanded: Boolean, onSetExpanded: (Boolean) -> Unit) {
+    // Read through rememberUpdatedState: pointerInput(Unit) keeps its first lambda forever.
+    val currentOnSetExpanded by rememberUpdatedState(onSetExpanded)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1081,21 +1255,21 @@ fun ScheduleRevealHandle(expanded: Boolean, onSetExpanded: (Boolean) -> Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { dy = 0f },
                     onDragEnd = {
-                        if (dy < -24f) onSetExpanded(true)
-                        else if (dy > 24f) onSetExpanded(false)
+                        if (dy < -24f) currentOnSetExpanded(true)
+                        else if (dy > 24f) currentOnSetExpanded(false)
                     }
                 ) { _, amount -> dy += amount }
             }
-            .padding(vertical = 6.dp),
+            .padding(bottom = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .width(36.dp)
-                .height(4.dp)
+                .width(32.dp)
+                .height(3.dp)
                 .background(DimText, RoundedCornerShape(2.dp))
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = if (expanded) "Műsor elrejtése" else "Teljes műsor",
@@ -1119,7 +1293,10 @@ fun ScheduleRevealHandle(expanded: Boolean, onSetExpanded: (Boolean) -> Unit) {
  */
 @Composable
 fun PlaybackBar(
+    scheduleExpanded: Boolean,
+    onSetScheduleExpanded: (Boolean) -> Unit,
     isLive: Boolean,
+    simpleBuffering: Boolean,
     isPlaying: Boolean,
     isBuffering: Boolean,
     playheadMs: Long,
@@ -1154,6 +1331,8 @@ fun PlaybackBar(
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
+            ScheduleRevealHandle(expanded = scheduleExpanded, onSetExpanded = onSetScheduleExpanded)
+
             // Utilities: favorites, settings, Bluetooth, sleep timer.
             val btTint = when {
                 btConnected -> GreenAccent
@@ -1367,8 +1546,26 @@ fun PlaybackBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SeekButton(label = "−60", icon = Icons.Filled.FastRewind, onClick = { onSeekBy(-60_000L) })
-                SeekButton(label = "−15", icon = Icons.Filled.FastRewind, onClick = { onSeekBy(-15_000L) })
+                // Neither short rewind works from the live edge in simple buffering. With no ring to
+                // read, they go to the AOD archive, which lags ~60s — so loadAod clamps *both* the
+                // window start and its end onto that edge and hands back a file a few seconds long.
+                // It plays out almost immediately and then re-anchors every ~45s, one reconnect gap
+                // each time (field log 2026-08-19 15:15). Riding the archive edge is simply not a
+                // place AOD can serve; the ring is what used to cover this zone. Both are exact once
+                // time-shifted, since the seek is then relative to the playhead rather than to now.
+                val liveRewindBlocked = simpleBuffering && isLive
+                SeekButton(
+                    label = "−60",
+                    icon = Icons.Filled.FastRewind,
+                    enabled = !liveRewindBlocked,
+                    onClick = { onSeekBy(-60_000L) }
+                )
+                SeekButton(
+                    label = "−15",
+                    icon = Icons.Filled.FastRewind,
+                    enabled = !liveRewindBlocked,
+                    onClick = { onSeekBy(-15_000L) }
+                )
                 FilledIconButton(
                     onClick = onPlayStop,
                     modifier = Modifier.size(64.dp),
@@ -1400,16 +1597,44 @@ fun PlaybackBar(
 }
 
 /**
- * Schedule + quick-navigation panel (scrolls above the fixed [PlaybackBar]): quick-jump chips, the
- * "show descriptions" toggle, and the tappable/swipeable list of the day's programs. All navigation
- * reports an absolute epoch time via [onTimeTravel] / [onSeekBy].
+ * The current program's card — the default view, and the focused item of [DaySchedule], so it
+ * looks identical whether the rest of the day is showing or not.
  */
 @Composable
-fun SchedulePanel(
+fun NowProgramCard(
+    program: ProgramInfo,
     isLive: Boolean,
-    playheadMs: Long,
     nowMs: Long,
-    playPrograms: List<ProgramInfo>,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit
+) {
+    val contact = remember(program) { program.contact() }
+    // Only while it's on air — writing in to a show that already ended goes nowhere.
+    val onAir = nowMs >= program.start.time && nowMs < program.end.time
+    ProgramCard(
+        label = if (isLive) "Most" else "Most szól",
+        program = program,
+        accentColor = YellowAccent,
+        isFavorite = isFavorite,
+        onToggleFavorite = onToggleFavorite,
+        contact = contact.takeIf { onAir && !it.isEmpty }
+    )
+}
+
+/**
+ * The full day schedule: header (day navigation, descriptions toggle) and the day's programs. On the
+ * day being played, the list opens scrolled so [focusCard] sits exactly where the single-program
+ * view showed it — [focusScrollOffset] carries over how far that view was scrolled — and everything
+ * else draws at [reveal] alpha, so opening and closing reads as the rest of the day fading in and
+ * out around a card that never moves. Swipe left/right (or the chevrons) to change day.
+ */
+@Composable
+fun DaySchedule(
+    focusProgram: ProgramInfo?,
+    focusMs: Long,
+    focusScrollOffset: Int,
+    reveal: () -> Float,
+    nowMs: Long,
     listDayOffset: Int,
     getDayPrograms: (Int) -> List<ProgramInfo>,
     getDayLabel: (Int) -> String,
@@ -1419,221 +1644,284 @@ fun SchedulePanel(
     isFavorite: (ProgramInfo) -> Boolean,
     onToggleFavorite: (ProgramInfo) -> Unit,
     showDescriptions: Boolean,
-    onToggleDescriptions: (Boolean) -> Unit
+    onToggleDescriptions: (Boolean) -> Unit,
+    focusCard: @Composable (ProgramInfo) -> Unit
 ) {
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    // The instant we treat as "where the user is": live → now, otherwise the AOD playhead.
-    val focusMs = if (isLive) nowMs else playheadMs
-    val focusProgram = ProgramSchedule.programAt(playPrograms, focusMs)
+    val currentOnDayChange by rememberUpdatedState(onDayChange)
+    val revealed = Modifier.graphicsLayer { alpha = reveal() }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = CardBackground)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            // "Show descriptions" toggle — sits right above the schedule it controls.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onToggleDescriptions(!showDescriptions) },
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Műsorleírások", fontSize = 13.sp, color = Color.White)
-                Switch(
-                    checked = showDescriptions,
-                    onCheckedChange = onToggleDescriptions,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Cyan,
-                        checkedTrackColor = Cyan.copy(alpha = 0.4f)
-                    )
+    AnimatedContent(
+        targetState = listDayOffset,
+        transitionSpec = {
+            val dir = if (targetState > initialState) 1 else -1
+            (slideInHorizontally { w -> dir * w } + fadeIn()) togetherWith
+                (slideOutHorizontally { w -> -dir * w } + fadeOut())
+        },
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = {
+                        val threshold = 56.dp.toPx()
+                        if (total > threshold) currentOnDayChange(-1)        // swipe right → earlier day
+                        else if (total < -threshold) currentOnDayChange(1)   // swipe left → later day
+                    }
+                ) { _, dragAmount -> total += dragAmount }
+            },
+        label = "daySchedule"
+    ) { offset ->
+        val dayPrograms = getDayPrograms(offset)
+        // Match the card's program by start; fall back to whatever covers the focus instant (the
+        // live card comes from a separate fetch than this day's cached list).
+        val focusIndex = remember(dayPrograms, focusProgram?.start, focusMs) {
+            dayPrograms.indexOfFirst { it.start == focusProgram?.start }.takeIf { it >= 0 }
+                ?: dayPrograms.indexOfFirst { focusMs >= it.start.time && focusMs < it.end.time }
+        }
+        // Item 0 is the header, so program i is item i + 1.
+        val listState = rememberLazyListState(
+            initialFirstVisibleItemIndex = if (focusIndex >= 0) focusIndex + 1 else 0,
+            initialFirstVisibleItemScrollOffset = if (focusIndex >= 0) focusScrollOffset else 0
+        )
+        // A day whose schedule was still loading when the list opened gets focused once it arrives.
+        var focused by remember { mutableStateOf(focusIndex >= 0) }
+        LaunchedEffect(focusIndex) {
+            if (!focused && focusIndex >= 0) {
+                listState.scrollToItem(focusIndex + 1)
+                focused = true
+            }
+        }
+        // Which program's details are open. Tapping a row toggles it; one at a time, per day.
+        var expandedStart by remember { mutableStateOf<Long?>(null) }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            // Same insets as the single-program view, which is what lines the focus card up.
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 16.dp)
+        ) {
+            item {
+                ScheduleDayHeader(
+                    dayLabel = getDayLabel(offset),
+                    isToday = offset == 0,
+                    onDayChange = onDayChange,
+                    onJumpToday = onJumpToday,
+                    showDescriptions = showDescriptions,
+                    onToggleDescriptions = onToggleDescriptions,
+                    modifier = revealed
                 )
             }
+            if (dayPrograms.isEmpty()) {
+                item {
+                    Text(
+                        "Műsoradat betöltése…",
+                        fontSize = 12.sp,
+                        color = DimText,
+                        modifier = revealed.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            }
+            itemsIndexed(dayPrograms) { index, program ->
+                if (index == focusIndex) {
+                    Column {
+                        focusCard(program)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                } else {
+                    val expanded = expandedStart == program.start.time
+                    ScheduleRow(
+                        program = program,
+                        timeFormat = timeFormat,
+                        isFuture = program.start.time > nowMs,
+                        expanded = expanded,
+                        onToggleExpanded = {
+                            expandedStart = if (expanded) null else program.start.time
+                        },
+                        showDescriptions = showDescriptions,
+                        onTimeTravel = onTimeTravel,
+                        isFavorite = isFavorite(program),
+                        onToggleFavorite = { onToggleFavorite(program) },
+                        modifier = revealed
+                    )
+                }
+            }
+        }
+    }
+}
 
-            // Tappable day schedule — swipe (or tap the chevrons) left/right to change the day.
-            Spacer(Modifier.height(8.dp))
+/** Day navigation (chevrons, day label, "Ma") and the "show descriptions" switch. */
+@Composable
+private fun ScheduleDayHeader(
+    dayLabel: String,
+    isToday: Boolean,
+    onDayChange: (Int) -> Unit,
+    onJumpToday: () -> Unit,
+    showDescriptions: Boolean,
+    onToggleDescriptions: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ChevronLeft,
+                contentDescription = "Előző nap",
+                tint = DimText,
+                modifier = Modifier.size(22.dp).clickable { onDayChange(-1) }
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(dayLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                // Jump straight back to today when viewing another day — a clearly labelled
+                // "Ma" button so it's obvious (new #2).
+                if (!isToday) {
+                    Spacer(Modifier.width(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .background(Color(0xFF2A2A2A), RoundedCornerShape(8.dp))
+                            .clickable { onJumpToday() }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Today,
+                            contentDescription = null,
+                            tint = Cyan,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Ma", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Cyan)
+                    }
+                }
+            }
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = "Következő nap",
+                tint = DimText,
+                modifier = Modifier.size(22.dp).clickable { onDayChange(1) }
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggleDescriptions(!showDescriptions) },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Műsorleírások", fontSize = 13.sp, color = DimText)
+            Switch(
+                checked = showDescriptions,
+                onCheckedChange = onToggleDescriptions,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Cyan,
+                    checkedTrackColor = Cyan.copy(alpha = 0.4f)
+                )
+            )
+        }
+    }
+}
+
+/**
+ * One program in the day list. Tapping reveals the full description, a play button (past
+ * programs only) and the favorite toggle — it never starts playback by itself.
+ */
+@Composable
+private fun ScheduleRow(
+    program: ProgramInfo,
+    timeFormat: SimpleDateFormat,
+    isFuture: Boolean,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    showDescriptions: Boolean,
+    onTimeTravel: (Long) -> Unit,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // The 16dp inset lines the rows up with the text inside the focus card.
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggleExpanded() }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Text(
+                text = timeFormat.format(program.start),
+                fontSize = 12.sp,
+                color = DimText,
+                modifier = Modifier.width(44.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = program.title,
+                    fontSize = 13.sp,
+                    color = if (isFuture) Color(0xFF555555) else Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                // Collapsed preview (optional, capped). The full text shows in the expanded
+                // section below.
+                if (showDescriptions && !expanded && program.description.isNotBlank()) {
+                    Text(
+                        text = program.description,
+                        fontSize = 11.sp,
+                        color = if (isFuture) Color(0xFF555555) else DimText,
+                        lineHeight = 14.sp,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
+        }
+        if (expanded) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        var total = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { total = 0f },
-                            onDragEnd = {
-                                val threshold = 56.dp.toPx()
-                                if (total > threshold) onDayChange(-1)        // swipe right → earlier day
-                                else if (total < -threshold) onDayChange(1)   // swipe left → later day
-                            }
-                        ) { _, dragAmount -> total += dragAmount }
-                    }
+                    .padding(start = 68.dp, end = 16.dp, bottom = 8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ChevronLeft,
-                        contentDescription = "Előző nap",
-                        tint = DimText,
-                        modifier = Modifier.size(22.dp).clickable { onDayChange(-1) }
+                if (program.description.isNotBlank()) {
+                    Text(
+                        text = program.description,
+                        fontSize = 12.sp,
+                        color = DimText,
+                        lineHeight = 16.sp
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(getDayLabel(listDayOffset), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        // Jump straight back to today when viewing another day — a clearly labelled
-                        // "Ma" button so it's obvious (new #2).
-                        if (listDayOffset != 0) {
-                            Spacer(Modifier.width(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .background(Color(0xFF2A2A2A), RoundedCornerShape(8.dp))
-                                    .clickable { onJumpToday() }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Today,
-                                    contentDescription = null,
-                                    tint = Cyan,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text("Ma", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Cyan)
-                            }
-                        }
-                    }
-                    Icon(
-                        imageVector = Icons.Filled.ChevronRight,
-                        contentDescription = "Következő nap",
-                        tint = DimText,
-                        modifier = Modifier.size(22.dp).clickable { onDayChange(1) }
-                    )
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(4.dp))
-                // Slide the schedule in/out in the swipe direction so day changes are obvious.
-                AnimatedContent(
-                    targetState = listDayOffset,
-                    transitionSpec = {
-                        val dir = if (targetState > initialState) 1 else -1
-                        (slideInHorizontally { w -> dir * w } + fadeIn()) togetherWith
-                            (slideOutHorizontally { w -> -dir * w } + fadeOut())
-                    },
-                    label = "daySchedule"
-                ) { offset ->
-                    val dayPrograms = getDayPrograms(offset)
-                    // Which program's details are open. Tapping a row toggles it; only one expands at
-                    // a time. Reset whenever the day changes (keyed on offset).
-                    var expandedStart by remember(offset) { mutableStateOf<Long?>(null) }
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (dayPrograms.isEmpty()) {
-                            Text(
-                                "Műsoradat betöltése…",
-                                fontSize = 12.sp,
-                                color = DimText,
-                                modifier = Modifier.padding(vertical = 8.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!isFuture) {
+                        Button(
+                            onClick = { onTimeTravel(program.start.time) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Cyan),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(18.dp)
                             )
-                        } else {
-                            dayPrograms.forEach { program ->
-                                val isFuture = program.start.time > nowMs
-                                val isFocused = program == focusProgram
-                                val expanded = expandedStart == program.start.time
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    // Tapping a row only reveals/hides details — it does NOT start playback.
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                expandedStart = if (expanded) null else program.start.time
-                                            }
-                                            .padding(vertical = 8.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Text(
-                                            text = timeFormat.format(program.start),
-                                            fontSize = 12.sp,
-                                            color = if (isFocused) Cyan else DimText,
-                                            modifier = Modifier.width(44.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = program.title,
-                                                fontSize = 13.sp,
-                                                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
-                                                color = when {
-                                                    isFocused -> Cyan
-                                                    isFuture -> Color(0xFF555555)
-                                                    else -> Color.White
-                                                },
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            // Collapsed preview (optional, capped). The full text shows
-                                            // in the expanded section below.
-                                            if (showDescriptions && !expanded && program.description.isNotBlank()) {
-                                                Text(
-                                                    text = program.description,
-                                                    fontSize = 11.sp,
-                                                    color = if (isFuture) Color(0xFF555555) else DimText,
-                                                    lineHeight = 14.sp,
-                                                    maxLines = 4,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(top = 2.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    // Expanded details: full description + a play button (past only) and
-                                    // a favorite toggle.
-                                    if (expanded) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 52.dp, bottom = 8.dp)
-                                        ) {
-                                            if (program.description.isNotBlank()) {
-                                                Text(
-                                                    text = program.description,
-                                                    fontSize = 12.sp,
-                                                    color = DimText,
-                                                    lineHeight = 16.sp
-                                                )
-                                                Spacer(Modifier.height(8.dp))
-                                            }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                if (!isFuture) {
-                                                    Button(
-                                                        onClick = { onTimeTravel(program.start.time) },
-                                                        colors = ButtonDefaults.buttonColors(containerColor = Cyan),
-                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.PlayArrow,
-                                                            contentDescription = null,
-                                                            tint = Color.Black,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Text("Lejátszás", fontSize = 13.sp, color = Color.Black)
-                                                    }
-                                                    Spacer(Modifier.width(12.dp))
-                                                }
-                                                val starred = isFavorite(program)
-                                                Icon(
-                                                    imageVector = if (starred) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                                    contentDescription = if (starred) "Eltávolítás a kedvencekből" else "Hozzáadás a kedvencekhez",
-                                                    tint = if (starred) YellowAccent else DimText,
-                                                    modifier = Modifier
-                                                        .size(22.dp)
-                                                        .clickable { onToggleFavorite(program) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("Lejátszás", fontSize = 13.sp, color = Color.Black)
                         }
+                        Spacer(Modifier.width(12.dp))
                     }
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        contentDescription = if (isFavorite) "Eltávolítás a kedvencekből" else "Hozzáadás a kedvencekhez",
+                        tint = if (isFavorite) YellowAccent else DimText,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clickable { onToggleFavorite() }
+                    )
                 }
             }
         }
@@ -1645,8 +1933,10 @@ fun SettingsDialog(
     autoStartPlay: Boolean,
     autoConnectBt: Boolean,
     btDeviceName: String?,
+    simpleBuffering: Boolean,
     onAutoStartPlayToggle: (Boolean) -> Unit,
     onAutoConnectBtToggle: (Boolean) -> Unit,
+    onSimpleBufferingToggle: (Boolean) -> Unit,
     onChangeBtDevice: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1700,6 +1990,36 @@ fun SettingsDialog(
                             )
                         )
                     }
+                }
+
+                // Buffering strategy
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Egyszerű pufferelés", fontSize = 15.sp, color = Color.White)
+                        Text(
+                            if (simpleBuffering)
+                                "Azonnali indítás; minden kimaradás után nő a puffer (max 25 mp)"
+                            else
+                                "Nagy puffer: a kimaradásokat elnyeli, de késleltet",
+                            fontSize = 12.sp,
+                            color = DimText
+                        )
+                    }
+                    Switch(
+                        checked = simpleBuffering,
+                        onCheckedChange = onSimpleBufferingToggle,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Cyan,
+                            checkedTrackColor = Cyan.copy(alpha = 0.3f),
+                            uncheckedThumbColor = DimText,
+                            uncheckedTrackColor = CardBackground
+                        )
+                    )
                 }
 
                 // Bluetooth device selection
@@ -1818,88 +2138,404 @@ fun BluetoothDevicePickerDialog(
     )
 }
 
+private enum class FavoriteSort { DATE, TITLE }
+
+/** A favorite plus its search-folded text, computed once per list rather than on every keystroke. */
+private class FavoriteEntry(val fav: Favorite) {
+    val description = fav.description.orEmpty()
+    val foldedTitle = foldForSearch(fav.title)
+    val foldedDescription = foldForSearch(description)
+}
+
+/**
+ * Lowercases and strips accents one char at a time, so "muzsikalo" finds "Muzsikáló" — and the
+ * result stays index-aligned with the input, which is what lets matches be highlighted in place.
+ */
+private fun foldForSearch(s: String): String {
+    val sb = StringBuilder(s.length)
+    for (ch in s) {
+        val base = if (ch.code < 128) ch
+            else java.text.Normalizer.normalize(ch.toString(), java.text.Normalizer.Form.NFD)[0]
+        sb.append(base.lowercaseChar())
+    }
+    return sb.toString()
+}
+
+/** [text] with every occurrence of [terms] marked; [folded] must be foldForSearch(text). */
+private fun highlight(text: String, folded: String, terms: List<String>): AnnotatedString =
+    buildAnnotatedString {
+        append(text)
+        val match = SpanStyle(color = Color.Black, background = YellowAccent)
+        for (t in terms) {
+            var i = folded.indexOf(t)
+            while (i >= 0) {
+                addStyle(match, i, i + t.length)
+                i = folded.indexOf(t, i + t.length)
+            }
+        }
+    }
+
+/** Collapsed preview: the description lines a search hit (so you see why it matched), else its opening. */
+private fun previewLines(entry: FavoriteEntry, terms: List<String>): String {
+    val lines = entry.description.lines().filter { it.isNotBlank() }
+    if (terms.isNotEmpty()) {
+        val hits = lines.filter { line ->
+            val folded = foldForSearch(line)
+            terms.any { folded.contains(it) }
+        }
+        if (hits.isNotEmpty()) return hits.take(3).joinToString("\n")
+    }
+    return lines.take(3).joinToString("\n")
+}
+
+/**
+ * Favorites as a full page, built to stay usable at a hundred-plus entries: search across titles
+ * *and* descriptions (accent-insensitive, every word must match, hits highlighted), newest first
+ * under month headers or A–Z by title, full titles, and each broadcast's description — a preview
+ * (or the lines that matched) with the whole text a tap away. Removing offers an undo.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun FavoritesDialog(
+fun FavoritesScreen(
     favorites: List<Favorite>,
+    nowMs: Long,
     onPlay: (Favorite) -> Unit,
     onRemove: (Favorite) -> Unit,
+    onRestore: (Favorite) -> Unit,
     onShare: (Favorite) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val fmt = remember { SimpleDateFormat("MMM d. HH:mm", Locale("hu")) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Kedvencek") },
-        text = {
-            if (favorites.isEmpty()) {
-                Text(
-                    "Még nincs csillagozott műsor.\nCsillagozd meg a műsort a listában vagy a kártyán.",
-                    color = DimText,
-                    fontSize = 14.sp
-                )
-            } else {
-                Column(
+    val keyboard = LocalSoftwareKeyboardController.current
+    val close = {
+        keyboard?.hide()
+        onDismiss()
+    }
+    BackHandler { close() }
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(FavoriteSort.DATE) }
+    var expandedStart by remember { mutableStateOf<Long?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    val entries = remember(favorites) { favorites.map { FavoriteEntry(it) } }
+    val terms = remember(query) {
+        foldForSearch(query).split(Regex("\\s+")).filter { it.isNotEmpty() }
+    }
+    val collator = remember { java.text.Collator.getInstance(Locale("hu")) }
+    val monthFmt = remember { SimpleDateFormat("yyyy. LLLL", Locale("hu")) }
+    val shown = remember(entries, terms, sort) {
+        val hits = entries.filter { e ->
+            terms.all { t -> e.foldedTitle.contains(t) || e.foldedDescription.contains(t) }
+        }
+        when (sort) {
+            FavoriteSort.DATE -> hits.sortedByDescending { it.fav.startMs }
+            FavoriteSort.TITLE -> hits.sortedWith(
+                compareBy<FavoriteEntry, String>(collator) { it.fav.title }
+                    .thenByDescending { it.fav.startMs }
+            )
+        }
+    }
+    // Month headers when sorted by date; an A–Z list reads fine as one run.
+    val groups: List<Pair<String?, List<FavoriteEntry>>> = remember(shown, sort) {
+        if (sort == FavoriteSort.DATE) {
+            shown.groupBy { monthFmt.format(java.util.Date(it.fav.startMs)) }.toList()
+        } else {
+            listOf(null to shown)
+        }
+    }
+    // A new search or order starts from the top; scrolling the results puts the keyboard away.
+    LaunchedEffect(terms, sort) { listState.scrollToItem(0) }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) keyboard?.hide()
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Row(
                     modifier = Modifier
-                        .heightIn(max = 400.dp)
-                        .verticalScroll(rememberScrollState())
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 12.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    favorites.forEach { fav ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPlay(fav) }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Lejátszás",
-                                tint = Cyan,
-                                modifier = Modifier.size(22.dp)
+                    IconButton(onClick = close) {
+                        Icon(Icons.Filled.Close, contentDescription = "Bezárás", tint = Color.White)
+                    }
+                    Text("Kedvencek", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    if (favorites.isNotEmpty()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("${favorites.size}", fontSize = 14.sp, color = DimText)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (favorites.size > 1) {
+                        SortChip("Dátum", sort == FavoriteSort.DATE) { sort = FavoriteSort.DATE }
+                        Spacer(Modifier.width(6.dp))
+                        SortChip("Cím", sort == FavoriteSort.TITLE) { sort = FavoriteSort.TITLE }
+                    }
+                }
+
+                if (favorites.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        singleLine = true,
+                        placeholder = { Text("Keresés címben és leírásban…", fontSize = 14.sp) },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = DimText) },
+                        trailingIcon = if (query.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Keresés törlése", tint = DimText)
+                                }
+                            }
+                        } else null,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Cyan,
+                            unfocusedBorderColor = Color(0xFF333333),
+                            cursorColor = Cyan,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedPlaceholderColor = DimText,
+                            unfocusedPlaceholderColor = DimText
+                        )
+                    )
+                }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    // Bottom room so the undo snackbar never hides the last entry.
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when {
+                        favorites.isEmpty() -> item {
+                            Text(
+                                "Még nincs csillagozott műsor.\nCsillagozd meg a műsort a listában vagy a kártyán.",
+                                color = DimText,
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(vertical = 16.dp, horizontal = 4.dp)
                             )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                        }
+                        shown.isEmpty() -> item {
+                            Text(
+                                "Nincs találat erre: „${query.trim()}”",
+                                color = DimText,
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(vertical = 16.dp, horizontal = 4.dp)
+                            )
+                        }
+                        terms.isNotEmpty() -> item {
+                            Text(
+                                "${shown.size} találat",
+                                color = DimText,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                    groups.forEach { (header, group) ->
+                        if (header != null) {
+                            stickyHeader(key = "month-$header") {
                                 Text(
-                                    fav.title,
-                                    fontSize = 14.sp,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    fmt.format(java.util.Date(fav.startMs)),
-                                    fontSize = 11.sp,
-                                    color = DimText
+                                    text = header,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Cyan,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(DarkBackground)
+                                        .padding(start = 4.dp, top = 6.dp, bottom = 4.dp)
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Filled.Share,
-                                contentDescription = "Megosztás",
-                                tint = Cyan,
-                                modifier = Modifier
-                                    .padding(start = 8.dp)
-                                    .size(20.dp)
-                                    .clickable { onShare(fav) }
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = "Eltávolítás a kedvencekből",
-                                tint = YellowAccent,
-                                modifier = Modifier
-                                    .padding(start = 12.dp)
-                                    .size(20.dp)
-                                    .clickable { onRemove(fav) }
+                        }
+                        items(group, key = { it.fav.startMs }) { entry ->
+                            val fav = entry.fav
+                            val expanded = expandedStart == fav.startMs
+                            FavoriteItem(
+                                entry = entry,
+                                terms = terms,
+                                nowMs = nowMs,
+                                expanded = expanded,
+                                onToggleExpanded = {
+                                    expandedStart = if (expanded) null else fav.startMs
+                                },
+                                onPlay = {
+                                    keyboard?.hide()
+                                    onPlay(fav)
+                                },
+                                onShare = { onShare(fav) },
+                                onRemove = {
+                                    onRemove(fav)
+                                    if (expanded) expandedStart = null
+                                    scope.launch {
+                                        snackbar.currentSnackbarData?.dismiss()
+                                        val result = snackbar.showSnackbar(
+                                            message = "Eltávolítva: ${fav.title}",
+                                            actionLabel = "Visszavonás",
+                                            duration = SnackbarDuration.Long
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) onRestore(fav)
+                                    }
+                                },
+                                modifier = Modifier.animateItem()
                             )
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Kész") }
-        },
-        containerColor = CardBackground
+            SnackbarHost(
+                hostState = snackbar,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SortChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, fontSize = 12.sp) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = Color(0xFF2A2A2A),
+            labelColor = DimText,
+            selectedContainerColor = Cyan.copy(alpha = 0.25f),
+            selectedLabelColor = Cyan
+        ),
+        border = null
     )
+}
+
+/**
+ * One favorite: when it aired, its full title, and its description — three lines collapsed (the
+ * matching ones while searching), all of it expanded, along with share and remove. The play button
+ * is always there; a favorite that hasn't aired yet can't be played.
+ */
+@Composable
+private fun FavoriteItem(
+    entry: FavoriteEntry,
+    terms: List<String>,
+    nowMs: Long,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onPlay: () -> Unit,
+    onShare: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fav = entry.fav
+    val dayFmt = remember { SimpleDateFormat("MMM d., EEEE", Locale("hu")) }
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val yearFmt = remember { SimpleDateFormat("yyyy", Locale.US) }
+    val isFuture = fav.startMs > nowMs
+    val dateLine = remember(fav, isFuture) {
+        val start = java.util.Date(fav.startMs)
+        buildString {
+            val year = yearFmt.format(start)
+            if (year != yearFmt.format(java.util.Date())) append(year).append(". ")
+            append(dayFmt.format(start)).append(" · ").append(timeFmt.format(start))
+            if (fav.endMs > fav.startMs) append('–').append(timeFmt.format(java.util.Date(fav.endMs)))
+            if (isFuture) append(" · még nem hangzott el")
+        }
+    }
+    val title = remember(entry, terms) { highlight(fav.title, entry.foldedTitle, terms) }
+    val body = remember(entry, terms, expanded) {
+        if (expanded) {
+            highlight(entry.description, entry.foldedDescription, terms)
+        } else {
+            val preview = previewLines(entry, terms)
+            highlight(preview, foldForSearch(preview), terms)
+        }
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = CardBackground)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpanded)
+                .padding(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            FilledIconButton(
+                onClick = onPlay,
+                enabled = !isFuture,
+                modifier = Modifier.size(40.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = Cyan,
+                    contentColor = Color.Black,
+                    disabledContainerColor = Color(0xFF2A2A2A),
+                    disabledContentColor = DimText
+                )
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = "Lejátszás", modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(dateLine, fontSize = 11.sp, color = if (isFuture) YellowAccent else DimText)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    lineHeight = 20.sp
+                )
+                if (body.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = body,
+                        fontSize = 12.sp,
+                        color = DimText,
+                        lineHeight = 16.sp,
+                        maxLines = if (expanded) Int.MAX_VALUE else 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (expanded) {
+                    Row(modifier = Modifier.padding(top = 4.dp)) {
+                        TextButton(onClick = onShare, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Icon(Icons.Filled.Share, contentDescription = null, tint = Cyan, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Megosztás", fontSize = 13.sp, color = Cyan)
+                        }
+                        TextButton(onClick = onRemove, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Icon(Icons.Filled.Star, contentDescription = null, tint = YellowAccent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Eltávolítás", fontSize = 13.sp, color = DimText)
+                        }
+                    }
+                }
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (expanded) "Kevesebb" else "Részletek",
+                tint = DimText,
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(20.dp)
+            )
+        }
+    }
 }
 
 /** Compact transport skip button (icon over a short label, e.g. "−15" / "+60"). */
@@ -1990,7 +2626,8 @@ fun ProgramCard(
     accentColor: Color,
     showDescription: Boolean = true,
     isFavorite: Boolean = false,
-    onToggleFavorite: (() -> Unit)? = null
+    onToggleFavorite: (() -> Unit)? = null,
+    contact: ProgramContact? = null
 ) {
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
@@ -2031,6 +2668,11 @@ fun ProgramCard(
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
             )
+            // Above the description: that can run to dozens of lines, and these should be in reach.
+            if (contact != null) {
+                Spacer(Modifier.height(8.dp))
+                ProgramContactRow(contact = contact, subject = program.title)
+            }
             if (showDescription && program.description.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 // Format numbered items onto new lines (same as Windows version)
@@ -2046,4 +2688,88 @@ fun ProgramCard(
             }
         }
     }
+}
+
+/**
+ * SMS / e-mail shortcuts to the programme on air, taken from the contacts in its description.
+ * Several addresses (Muzsikáló reggel also lists its quiz's) are offered in a menu.
+ */
+@Composable
+fun ProgramContactRow(contact: ProgramContact, subject: String) {
+    val context = LocalContext.current
+    var emailMenuOpen by remember { mutableStateOf(false) }
+
+    fun launch(intent: Intent, missingApp: String) {
+        try {
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, missingApp, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun sendEmail(address: String) = launch(
+        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).apply {
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(address))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+        },
+        "Nincs levelezőalkalmazás"
+    )
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        contact.smsNumber?.let { number ->
+            ContactChip(icon = Icons.Filled.Sms, label = "SMS") {
+                launch(
+                    Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)),
+                    "Nincs SMS-alkalmazás"
+                )
+            }
+        }
+        if (contact.emails.isNotEmpty()) {
+            Box {
+                ContactChip(icon = Icons.Filled.Email, label = "E-mail") {
+                    if (contact.emails.size == 1) sendEmail(contact.emails.first())
+                    else emailMenuOpen = true
+                }
+                DropdownMenu(
+                    expanded = emailMenuOpen,
+                    onDismissRequest = { emailMenuOpen = false }
+                ) {
+                    contact.emails.forEach { address ->
+                        DropdownMenuItem(
+                            text = { Text(address, fontSize = 14.sp) },
+                            onClick = {
+                                emailMenuOpen = false
+                                sendEmail(address)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    AssistChip(
+        onClick = onClick,
+        label = { Text(label, fontSize = 12.sp) },
+        leadingIcon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Cyan,
+                modifier = Modifier.size(16.dp)
+            )
+        },
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = Color(0xFF2A2A2A),
+            labelColor = Color.White
+        ),
+        border = null
+    )
 }
