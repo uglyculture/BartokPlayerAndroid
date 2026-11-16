@@ -53,6 +53,11 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        // JVM unit tests run against android.jar stubs; let android.util.Log (via DebugLogger) no-op.
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -76,4 +81,6 @@ dependencies {
 
     // Guava (for ListenableFuture used by Media3)
     implementation("com.google.guava:guava:33.3.1-android")
+
+    testImplementation("junit:junit:4.13.2")
 }

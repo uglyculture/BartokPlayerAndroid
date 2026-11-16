@@ -108,6 +108,12 @@ class PlaybackService : MediaSessionService() {
     private var liveSilentSinceMs = 0L
     // Shorter pauses resume in place (seamless, just time-shifted); longer ones re-open live.
     private val liveResumeStaleMs = 30_000L
+    // A recorder that wrote nothing for this long no longer has a live edge. Healthy, it writes many
+    // times a second, and a stalled connection either catches up or is replaced by LiveBuffer's
+    // standby within seconds of the player running dry; a pause is what exceeds it — the phone
+    // suspends the recorder with the CPU once the player drops its wake lock, so the ring stops at
+    // the moment of the pause.
+    private val recorderStaleMs = 15_000L
 
     // --- Buffering strategy ---
     // true (default) = simple: ExoPlayer plays the live URL directly. Low latency, no recorder and
@@ -250,13 +256,14 @@ class PlaybackService : MediaSessionService() {
                 DebugLogger.i("onPlaybackStateChanged: $stateName " +
                         "(buffered=${bufferedMs}ms, position=${player.currentPosition}ms, " +
                         "playWhenReady=${player.playWhenReady})")
+                updateRingStarvation(player)
 
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
                         cancelStabilityReset()
-                        // A stall part-way into buffer playback is an audible break. Grow the live
-                        // lead so the next recorder reconnect passes unheard; a cold start
-                        // (position 0) isn't a break, which is what keeps play instant.
+                        // A stall part-way into buffer playback is an audible break. Raise the lead
+                        // the next live open starts with; a cold start (position 0) isn't a break,
+                        // which is what keeps play instant.
                         if (isBufferMode() && player.playWhenReady && player.currentPosition > 0) {
                             liveBuffer?.escalateLead()
                         }
@@ -313,6 +320,7 @@ class PlaybackService : MediaSessionService() {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 val reasonName = playWhenReadyReasonName(reason)
                 DebugLogger.i("onPlayWhenReadyChanged: $playWhenReady, reason=$reasonName")
+                updateRingStarvation(player)
                 if (!playWhenReady) {
                     adaptiveLoadControl.resetBuffer()
                     cancelBufferingTimeout()
@@ -325,7 +333,12 @@ class PlaybackService : MediaSessionService() {
                     // it restarts on the next play. Debounced so a transient toggle during a
                     // GO_LIVE / source switch can't tear the recorder down mid-start.
                     if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
-                        scheduleRecorderStop(player)
+                        scheduleRecorderStop(player, recorderStopDebounceMs)
+                    } else if (playbackMode == PlaybackMode.LIVE) {
+                        // Headphones out, focus taken: kept briefly so a quick resume continues in
+                        // place. Past liveResumeStaleMs a resume re-opens live anyway, and meanwhile
+                        // the recorder only downloads in bursts whenever the phone wakes.
+                        scheduleRecorderStop(player, liveResumeStaleMs)
                     }
                     if (isLiveMode() && liveSilentSinceMs == 0L) {
                         liveSilentSinceMs = System.currentTimeMillis()
@@ -611,28 +624,20 @@ class PlaybackService : MediaSessionService() {
                                 scheduleBufferingCheck(player)
                             }
                         }
-                        // Buffer underrun = the recorder is reconnecting; keep waiting rather than
-                        // tearing down, playback resumes when the ring starts filling again.
+                        // Buffer underrun = the recorder's connection went quiet. Keep waiting rather
+                        // than tearing down: LiveBuffer either gets the stall replayed by the server
+                        // or switches to its standby connection, and playback resumes from the ring.
+                        // (Kicking the connection from here, as this used to after 16s, threw away
+                        // the audio the server was holding for it.)
                         else -> {
-                            // The player's own buffer stays flat while the ring rebuilds a raised
-                            // lead, so judge the recorder by the ring, not by the player. A growing
-                            // ring means it's alive and we're simply refilling.
                             val ringGrewMs = ((liveBuffer?.writtenBytes() ?: 0L) - startRingBytes) *
                                     1000L / LiveBuffer.BYTES_PER_SEC
                             if (ringGrewMs >= minBufferProgressMs) {
-                                stalledBufferChecks = 0
                                 DebugLogger.i("  Buffer underrun but ring is filling (+${ringGrewMs}ms) " +
-                                        "— waiting for the lead to rebuild")
+                                        "— waiting for the player to catch up")
                             } else {
-                                stalledBufferChecks++
-                                DebugLogger.i("  Buffer underrun, ring not growing " +
-                                        "(stalled window #$stalledBufferChecks) — waiting for recorder")
-                                // The recorder can sit on a half-open socket or a hung DNS/connect
-                                // long after the player ran dry; kick it rather than wait it out.
-                                if (stalledBufferChecks >= 2) {
-                                    stalledBufferChecks = 0
-                                    liveBuffer?.forceReconnect()
-                                }
+                                DebugLogger.i("  Buffer underrun, ring not growing — recorder waiting " +
+                                        "on its connection (a standby takes over once connected)")
                             }
                             scheduleBufferingCheck(player)
                         }
@@ -768,6 +773,16 @@ class PlaybackService : MediaSessionService() {
         scheduleLiveEdgeExtension(player)
     }
 
+    /**
+     * Tell the ring whether the player sits silent waiting on it. Until it does, LiveBuffer keeps
+     * waiting on a quiet connection (losing nothing); from then on, waiting is audible.
+     */
+    private fun updateRingStarvation(player: Player) {
+        liveBuffer?.setPlayerStarved(
+            player.playbackState == Player.STATE_BUFFERING && player.playWhenReady && isBufferMode()
+        )
+    }
+
     private fun ensureRecorder() {
         // Simple buffering owns no ring — guarded here so every caller (goLive, loadAod, …) is
         // covered by one check.
@@ -782,12 +797,12 @@ class PlaybackService : MediaSessionService() {
      * delay elapses. Debouncing here is what breaks the June 30 loop: a GO_LIVE that momentarily
      * toggles playWhenReady false→true no longer stops the recorder out from under itself.
      */
-    private fun scheduleRecorderStop(player: Player) {
+    private fun scheduleRecorderStop(player: Player, delayMs: Long) {
         cancelRecorderStop()
         recorderStopRunnable = Runnable {
             recorderStopRunnable = null
             if (!player.playWhenReady) liveBuffer?.stop()
-        }.also { handler.postDelayed(it, recorderStopDebounceMs) }
+        }.also { handler.postDelayed(it, delayMs) }
     }
 
     private fun cancelRecorderStop() {
@@ -803,6 +818,14 @@ class PlaybackService : MediaSessionService() {
         }
         val lb = liveBuffer ?: return
         adaptiveLoadControl.setSimpleMode(false)
+        // "Live" is a lead behind the last byte written; after a pause that byte is from the pause,
+        // so the edge would replay the old tail before any new audio. Record a fresh ring instead
+        // (older history is still reachable from the archive).
+        if (lb.isRunning() && lb.dataIdleMs() > recorderStaleMs) {
+            DebugLogger.i("goLive: recorder wrote nothing for ${lb.dataIdleMs() / 1000}s — " +
+                    "restarting it instead of playing its stale edge")
+            lb.stop()
+        }
         ensureRecorder()
         cancelLiveEdgeExtension()
         val open = lb.openEdge()
