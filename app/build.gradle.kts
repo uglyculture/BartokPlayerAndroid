@@ -4,6 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.github.triplet.play")
 }
 
 val keystoreProperties = Properties().apply {
@@ -19,8 +20,8 @@ android {
         applicationId = "com.bartokplayer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
     }
 
     signingConfigs {
@@ -58,6 +59,15 @@ android {
         // JVM unit tests run against android.jar stubs; let android.util.Log (via DebugLogger) no-op.
         unitTests.isReturnDefaultValues = true
     }
+}
+
+// Google Play publishing (Gradle Play Publisher):
+//   ./gradlew publishReleaseBundle --track internal   (or alpha / beta / production)
+// uploads the signed release bundle with the notes in src/main/play/release-notes/hu-HU/.
+// Needs a Play Developer API service-account key in play-service-account.json (gitignored).
+play {
+    serviceAccountCredentials.set(rootProject.file("play-service-account.json"))
+    defaultToAppBundles.set(true)
 }
 
 dependencies {

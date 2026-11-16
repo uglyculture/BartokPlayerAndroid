@@ -1,0 +1,3 @@
+• Stabilabb élő adás: a rövid hálózati akadások már nem szakítják meg a lejátszást, és elmaradnak a hosszú szünetek
+• Ha a szolgáltató szervere nem elérhető vagy lassú, az alkalmazás kiírja, mi a gond
+• Az alvásidőzítő visszaszámlálás közben is módosítható

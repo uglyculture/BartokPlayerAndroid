@@ -16,6 +16,7 @@ captures/
 keystore/
 keystore.properties
 google_play/testers.txt
+play-service-account.json
 
 # JVM crash dumps / scratch
 hs_err_pid*.log

@@ -8,7 +8,7 @@ Android app that streams and plays Bartók Rádió (Hungarian classical music ra
 - Media3 ExoPlayer for audio streaming (MP3, OGG Vorbis, OGG Opus, AAC, HLS)
 - Media3 MediaSessionService for background playback with notification
 - Material 3 dark theme
-- Gradle 8.9 / AGP 8.7.3
+- Gradle 8.13 / AGP 8.13.2
 
 ## Stream URLs
 - Stored in `app/src/main/assets/streams.txt` (one URL per line, `#` for comments)
@@ -28,6 +28,15 @@ Android app that streams and plays Bartók Rádió (Hungarian classical music ra
 ./gradlew assembleRelease  # Release APK
 ```
 Or open in Android Studio and run directly.
+
+## Publishing to Google Play
+Gradle Play Publisher 3.x (4.x needs AGP 9). For each release:
+1. Bump `versionCode` / `versionName` in `app/build.gradle.kts`.
+2. Update `app/src/main/play/release-notes/hu-HU/default.txt` (≤ 500 chars).
+3. `./gradlew publishReleaseBundle --track internal` (or `alpha` = closed, `beta` = open, `production`).
+
+Signing comes from `keystore.properties`; API access from the service-account key in
+`play-service-account.json` (repo root, gitignored). Both stay out of git.
 
 ## Notes
 - Requires Android SDK with API 35 and JDK 17
