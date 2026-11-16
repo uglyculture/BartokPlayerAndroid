@@ -602,9 +602,11 @@ class MainActivity : ComponentActivity() {
                     onSleepTimerToggle = { sleepTimerExpanded = !sleepTimerExpanded },
                     onSleepTimer = { minutes ->
                         val controller = mediaController ?: return@BartokPlayerScreen
+                        sleepTimerExpanded = false
+                        // A new choice replaces a running countdown, so undo any fade it had begun.
+                        controller.volume = 1f
                         if (minutes == 0) {
                             sleepTimerSeconds = 0
-                            controller.volume = 1f
                         } else {
                             sleepTimerSeconds = minutes * 60
                             // Start playback if not already playing (keep the current mode if playing)
@@ -1363,8 +1365,9 @@ fun PlaybackBar(
                 }
             }
 
-            // Sleep-timer minute options when expanded (and no timer running yet).
-            if (sleepTimerExpanded && sleepTimerSeconds == 0) {
+            // Sleep-timer minute options when expanded — also during a countdown, where a pick
+            // restarts it with the new length.
+            if (sleepTimerExpanded) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(5, 10, 15, 20, 30).forEach { mins ->
                         FilterChip(
