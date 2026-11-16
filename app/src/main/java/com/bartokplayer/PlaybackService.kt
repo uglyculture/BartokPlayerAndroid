@@ -25,7 +25,10 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import java.io.File
 import androidx.media3.session.MediaSession
@@ -57,6 +60,7 @@ class PlaybackService : MediaSessionService() {
         const val KEY_START_MS = "startMs"        // TIME_TRAVEL arg: absolute epoch ms to start from
         const val KEY_IS_LIVE = "isLive"          // MediaMetadata extra: live vs AOD
         const val KEY_WINDOW_START = "windowStartMs" // MediaMetadata extra: AOD window start (epoch ms)
+        const val KEY_SOURCE_STATUS = "sourceStatus" // session extra: why the audio is stuck/stuttering, or absent
         // Settings (shared with MainActivity).
         const val PREFS_NAME = "bartok_prefs"
         const val KEY_SIMPLE_BUFFERING = "simple_buffering"
@@ -164,6 +168,23 @@ class PlaybackService : MediaSessionService() {
 
     private lateinit var adaptiveLoadControl: AdaptiveLoadControl
 
+    // --- Source status for the UI ---
+    // Why the audio is stuck or stuttering, as one line the controller shows (session extras) in
+    // place of a bare spinner — e.g. the provider's servers being down (Nov 16).
+    private val statusCheckMs = 2_000L
+    private val stuckBeforeStatusMs = 6_000L      // silent this long before blaming the source
+    private val slowRatio = 0.9                   // delivered below this × real time → it stutters
+    private val recentBreakMs = 90_000L           // …said only once it has actually stuttered
+    private var statusRunnable: Runnable? = null
+    private var publishedStatus: String? = null
+    private var stuckSinceMs = 0L                 // playback wanted but silent since; 0 while it plays
+    private var lastAudibleBreakMs = 0L
+    // Last failed ExoPlayer load (archive, simple mode); the ring's recorder keeps its own.
+    @Volatile private var lastLoadError: Pair<Long, Throwable>? = null
+    // (wall ms, buffered position ms) per check for the current item: how fast audio arrives.
+    private val deliverySamples = ArrayDeque<Pair<Long, Long>>()
+    private var deliveryItem: MediaItem? = null
+
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastPlaybackReadyTime = 0L
     private var playbackStartCount = 0
@@ -219,8 +240,22 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
+        // Load errors ExoPlayer retries quietly are still the best clue to why nothing plays.
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onLoadError(
+                eventTime: AnalyticsListener.EventTime,
+                loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData,
+                error: java.io.IOException,
+                wasCanceled: Boolean
+            ) {
+                lastLoadError = System.currentTimeMillis() to error
+            }
+        })
+
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                lastLoadError = System.currentTimeMillis() to error
                 DebugLogger.e("onPlayerError: code=${error.errorCode}, " +
                         "codeName=${error.errorCodeName}, msg=${error.message}", error)
                 error.cause?.let {
@@ -261,6 +296,9 @@ class PlaybackService : MediaSessionService() {
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
                         cancelStabilityReset()
+                        if (player.playWhenReady && player.currentPosition > 0) {
+                            lastAudibleBreakMs = System.currentTimeMillis()
+                        }
                         // A stall part-way into buffer playback is an audible break. Raise the lead
                         // the next live open starts with; a cold start (position 0) isn't a break,
                         // which is what keeps play instant.
@@ -315,12 +353,15 @@ class PlaybackService : MediaSessionService() {
                     }
                     else -> cancelBufferingTimeout()
                 }
+                // Clears the status line the moment sound is back.
+                refreshSourceStatus(player)
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 val reasonName = playWhenReadyReasonName(reason)
                 DebugLogger.i("onPlayWhenReadyChanged: $playWhenReady, reason=$reasonName")
                 updateRingStarvation(player)
+                if (playWhenReady) startStatusChecks() else stopStatusChecks()
                 if (!playWhenReady) {
                     adaptiveLoadControl.resetBuffer()
                     cancelBufferingTimeout()
@@ -783,6 +824,114 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
+    /** Judge the source every [statusCheckMs] while playback is wanted. */
+    private fun startStatusChecks() {
+        if (statusRunnable != null) return
+        statusRunnable = object : Runnable {
+            override fun run() {
+                val player = mediaSession?.player ?: return
+                sampleDelivery(player)
+                refreshSourceStatus(player)
+                handler.postDelayed(this, statusCheckMs)
+            }
+        }.also { handler.postDelayed(it, statusCheckMs) }
+    }
+
+    private fun stopStatusChecks() {
+        statusRunnable?.let { handler.removeCallbacks(it) }
+        statusRunnable = null
+        resetSourceStatus()
+    }
+
+    private fun resetSourceStatus() {
+        stuckSinceMs = 0L
+        lastLoadError = null
+        deliverySamples.clear()
+        deliveryItem = null
+        publishStatus(null)
+    }
+
+    private fun sampleDelivery(player: Player) {
+        val item = player.currentMediaItem
+        val now = System.currentTimeMillis()
+        val buffered = player.bufferedPosition
+        // A new item, or the buffered position jumping back (a re-open), starts the measurement over.
+        if (item !== deliveryItem || (deliverySamples.isNotEmpty() && buffered < deliverySamples.last().second)) {
+            deliverySamples.clear()
+            deliveryItem = item
+        }
+        deliverySamples.addLast(now to buffered)
+        while (deliverySamples.size > 1 && now - deliverySamples.first().first > 30_000L) {
+            deliverySamples.removeFirst()
+        }
+    }
+
+    /**
+     * Seconds of audio that arrived per second over roughly the last [spanMs], from how fast the
+     * player's buffered position advances (any source); null until there's enough to judge.
+     */
+    private fun deliveryRatio(spanMs: Long): Double? {
+        val last = deliverySamples.lastOrNull() ?: return null
+        val first = deliverySamples.firstOrNull { last.first - it.first <= spanMs } ?: return null
+        val wallMs = last.first - first.first
+        if (wallMs < spanMs * 2 / 3) return null
+        return (last.second - first.second).toDouble() / wallMs
+    }
+
+    private fun refreshSourceStatus(player: Player) {
+        val now = System.currentTimeMillis()
+        val state = player.playbackState
+        val stuck = player.playWhenReady && state != Player.STATE_READY && state != Player.STATE_ENDED
+        if (!stuck) stuckSinceMs = 0L else if (stuckSinceMs == 0L) stuckSinceMs = now
+        publishStatus(if (player.playWhenReady) judgeSource(now) else null)
+    }
+
+    private fun judgeSource(now: Long): String? {
+        val source = if (playbackMode == PlaybackMode.ARCHIVE) SourceStatus.ARCHIVE else SourceStatus.LIVE
+        if (stuckSinceMs != 0L && now - stuckSinceMs >= stuckBeforeStatusMs) {
+            if (!hasInternet()) return SourceStatus.NO_NETWORK
+            // Still trickling in: the source isn't down, it's slower than it plays.
+            val recent = deliveryRatio(6_000L)
+            if (recent != null && recent >= 0.2) {
+                return SourceStatus.slow(source, deliveryRatio(30_000L) ?: recent)
+            }
+            return SourceStatus.stuck(source, stuckReason(now))
+        }
+        // Playing, but it stalled lately and audio keeps arriving too slowly for it to last. (Both
+        // windows: right after a gap the long one still dips while the source is fine again.)
+        val long = deliveryRatio(30_000L)
+        val recent = deliveryRatio(10_000L)
+        if (long != null && recent != null && long < slowRatio && recent < slowRatio &&
+            now - lastAudibleBreakMs < recentBreakMs
+        ) {
+            return SourceStatus.slow(source, long)
+        }
+        return null
+    }
+
+    private fun stuckReason(now: Long): String {
+        if (isBufferMode()) {
+            val lb = liveBuffer ?: return SourceStatus.NOT_RESPONDING
+            lb.recentError(30_000L)?.let { return SourceStatus.reason(it) }
+            return if (lb.hasOpenConnection()) SourceStatus.NO_DATA else SourceStatus.NOT_RESPONDING
+        }
+        lastLoadError?.takeIf { now - it.first <= 30_000L }?.let { return SourceStatus.reason(it.second) }
+        return SourceStatus.NOT_RESPONDING
+    }
+
+    private fun hasInternet(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return true
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun publishStatus(status: String?) {
+        if (status == publishedStatus) return
+        publishedStatus = status
+        DebugLogger.i("UI status: ${status ?: "(cleared)"}")
+        mediaSession?.setSessionExtras(Bundle().apply { status?.let { putString(KEY_SOURCE_STATUS, it) } })
+    }
+
     private fun ensureRecorder() {
         // Simple buffering owns no ring — guarded here so every caller (goLive, loadAod, …) is
         // covered by one check.
@@ -1025,6 +1174,8 @@ class PlaybackService : MediaSessionService() {
             args: Bundle
         ): ListenableFuture<SessionResult> {
             val player = session.player
+            // A newly chosen source is judged afresh; the old one's troubles aren't its own.
+            resetSourceStatus()
             when (customCommand.customAction) {
                 CMD_TIME_TRAVEL -> {
                     val startMs = args.getLong(KEY_START_MS, 0L)

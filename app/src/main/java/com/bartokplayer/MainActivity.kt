@@ -89,6 +89,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -122,6 +123,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -197,6 +199,8 @@ class MainActivity : ComponentActivity() {
             BartokPlayerTheme {
                 var isPlaying by remember { mutableStateOf(false) }
                 var isBuffering by remember { mutableStateOf(false) }
+                // Why the audio is stuck or stuttering, when the service can tell (session extras).
+                var sourceStatus by remember { mutableStateOf<String?>(null) }
                 var currentProgram by remember { mutableStateOf<ProgramInfo?>(null) }
                 var nextProgram by remember { mutableStateOf<ProgramInfo?>(null) }
                 // Schedule cached per Budapest calendar day; playPrograms = the playhead's day (drives
@@ -429,13 +433,20 @@ class MainActivity : ComponentActivity() {
                         this@MainActivity,
                         ComponentName(this@MainActivity, PlaybackService::class.java)
                     )
-                    val future = MediaController.Builder(this@MainActivity, token).buildAsync()
+                    val future = MediaController.Builder(this@MainActivity, token)
+                        .setListener(object : MediaController.Listener {
+                            override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+                                sourceStatus = extras.getString(PlaybackService.KEY_SOURCE_STATUS)
+                            }
+                        })
+                        .buildAsync()
                     future.addListener({
                         try {
                             val controller = future.get()
                             mediaController = controller
                             isPlaying = controller.isPlaying
                             isBuffering = controller.playbackState == Player.STATE_BUFFERING
+                            sourceStatus = controller.sessionExtras.getString(PlaybackService.KEY_SOURCE_STATUS)
                             controller.mediaMetadata.extras?.let { extras ->
                                 isLive = extras.getBoolean(PlaybackService.KEY_IS_LIVE, true)
                                 windowStartMs = extras.getLong(PlaybackService.KEY_WINDOW_START, 0L)
@@ -559,6 +570,7 @@ class MainActivity : ComponentActivity() {
                 BartokPlayerScreen(
                     isPlaying = isPlaying,
                     isBuffering = isBuffering,
+                    sourceStatus = sourceStatus,
                     currentProgram = currentProgram,
                     nextProgram = nextProgram,
                     btConnected = btConnected,
@@ -970,6 +982,7 @@ private val CardBackground = Color(0xFF1E1E1E)
 private val DimText = Color(0xFF888888)
 private val GreenAccent = Color(0xFF4CAF50)
 private val YellowAccent = Color(0xFFFFCA28)
+private val WarningOrange = Color(0xFFFFA726)
 
 private val DarkColorScheme = darkColorScheme(
     primary = Cyan,
@@ -992,6 +1005,7 @@ fun BartokPlayerTheme(content: @Composable () -> Unit) {
 fun BartokPlayerScreen(
     isPlaying: Boolean,
     isBuffering: Boolean,
+    sourceStatus: String?,
     currentProgram: ProgramInfo?,
     nextProgram: ProgramInfo?,
     btConnected: Boolean,
@@ -1153,6 +1167,7 @@ fun BartokPlayerScreen(
                 simpleBuffering = simpleBuffering,
                 isPlaying = isPlaying,
                 isBuffering = isBuffering,
+                sourceStatus = sourceStatus,
                 playheadMs = playheadMs,
                 nowMs = nowMs,
                 playPrograms = playPrograms,
@@ -1254,6 +1269,7 @@ fun PlaybackBar(
     simpleBuffering: Boolean,
     isPlaying: Boolean,
     isBuffering: Boolean,
+    sourceStatus: String?,
     playheadMs: Long,
     nowMs: Long,
     playPrograms: List<ProgramInfo>,
@@ -1362,6 +1378,34 @@ fun PlaybackBar(
                             border = null
                         )
                     }
+                }
+            }
+
+            // Why the audio is stuck or stuttering — e.g. the provider's server is down — instead of
+            // an unexplained spinner. Keeps the last text while it fades out.
+            val lastStatus = remember { mutableStateOf("") }
+            SideEffect { if (sourceStatus != null) lastStatus.value = sourceStatus }
+            AnimatedVisibility(visible = sourceStatus != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.WarningAmber,
+                        contentDescription = null,
+                        tint = WarningOrange,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = sourceStatus ?: lastStatus.value,
+                        fontSize = 13.sp,
+                        color = WarningOrange,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 

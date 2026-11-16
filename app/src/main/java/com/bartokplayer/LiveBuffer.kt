@@ -93,6 +93,8 @@ class LiveBuffer(
     @Volatile private var leadIndex = 0
     @Volatile private var activeConnection: HttpURLConnection? = null
     @Volatile private var standbyConnection: HttpURLConnection? = null
+    // Why connecting failed most recently, and when; cleared as soon as audio arrives again.
+    @Volatile private var lastError: Pair<Long, Throwable>? = null
 
     /** Absolute time (ms) corresponding to a logical byte position, via the (byte,time) index. */
     fun timeAtLogical(pos: Long): Long = lock.withLock {
@@ -125,6 +127,13 @@ class LiveBuffer(
 
     /** Total bytes recorded so far. Lets the player tell "recorder dead" from "ring still filling". */
     fun writtenBytes(): Long = writePos
+
+    /** The last connection failure within [withinMs], if no audio has arrived since. */
+    fun recentError(withinMs: Long): Throwable? =
+        lastError?.takeIf { System.currentTimeMillis() - it.first <= withinMs }?.second
+
+    /** The recorder has a connection open (it may still be silent). */
+    fun hasOpenConnection(): Boolean = running && readingSinceMs != 0L
 
     /**
      * How long the recorder has gone without writing audio (counted from [start] until the first
@@ -275,7 +284,7 @@ class LiveBuffer(
                     conn.connect()
                     if (conn.responseCode !in 200..299) {
                         DebugLogger.w("LiveBuffer: connect ${conn.responseCode} for $url")
-                        throw java.io.IOException("HTTP ${conn.responseCode}")
+                        throw HttpStatusException(conn.responseCode)
                     }
                     // Mark the (byte,wall) anchor at (re)connect so gaps don't desync time.
                     val current = synchronized(writeLock) {
@@ -302,6 +311,7 @@ class LiveBuffer(
             } catch (ex: Exception) {
                 // A superseded recorder's errors are just its connection being dropped.
                 if (isCurrentRecorder()) {
+                    lastError = System.currentTimeMillis() to ex
                     DebugLogger.w("LiveBuffer: recorder error: ${ex.javaClass.simpleName}: ${ex.message}")
                 }
             } finally {
@@ -361,7 +371,7 @@ class LiveBuffer(
                 conn = openConnection(url)
                 standbyConnection = conn
                 conn.connect()
-                if (conn.responseCode !in 200..299) throw java.io.IOException("HTTP ${conn.responseCode}")
+                if (conn.responseCode !in 200..299) throw HttpStatusException(conn.responseCode)
                 val connectedAt = System.currentTimeMillis()
                 DebugLogger.i("LiveBuffer: standby connected to $url, waiting")
                 while (isCurrentWatchdog() && writePos == stalledAt) {
@@ -382,6 +392,7 @@ class LiveBuffer(
                 return null
             } catch (ex: Exception) {
                 if (isCurrentWatchdog()) {
+                    lastError = System.currentTimeMillis() to ex
                     DebugLogger.w("LiveBuffer: standby error: ${ex.javaClass.simpleName}: ${ex.message}")
                 }
             } finally {
@@ -445,6 +456,7 @@ class LiveBuffer(
                 pos += chunk
             }
             lastDataMs = System.currentTimeMillis()
+            if (lastError != null) lastError = null
             lock.withLock {
                 writePos = pos
                 dataAvailable.signalAll()
