@@ -72,7 +72,10 @@ class LiveBufferRecorderTest {
         assertEquals("standby took over before it was needed", emptyList<Pair<Long, Long>>(), gapsOf(ringFrames()))
 
         liveBuffer.setPlayerStarved(true)
-        Thread.sleep(1_500)
+        Thread.sleep(1_000)
+        // Still within the grace the standby gives the current connection once the player is dry.
+        assertEquals("standby took over during the grace", emptyList<Pair<Long, Long>>(), gapsOf(ringFrames()))
+        Thread.sleep(3_000)
         liveBuffer.setPlayerStarved(false)
         Thread.sleep(1_000)
 
@@ -86,6 +89,29 @@ class LiveBufferRecorderTest {
         waitUntil(2_000) { first.ended }
         assertTrue("stalled connection not dropped after the switch", first.ended)
         assertEquals("no extra connections", 2, station.connections.size)
+    }
+
+    @Test
+    fun connectionBackWithinTheGraceAfterThePlayerRanDryLosesNothing() {
+        // A WiFi access-point switch: the connection stalls long enough for the player to run dry,
+        // the standby connects once the network is back — and the original connection resumes too.
+        startRecording()
+        val first = station.connections[0]
+
+        first.paused = true
+        Thread.sleep(5_500)                      // standby connected and parked
+        liveBuffer.setPlayerStarved(true)
+        Thread.sleep(1_000)
+        first.paused = false                     // back within the grace
+        Thread.sleep(2_000)
+        liveBuffer.setPlayerStarved(false)
+
+        val frames = ringFrames()
+        assertEquals("audio lost: ${gapsOf(frames)}", emptyList<Pair<Long, Long>>(), gapsOf(frames))
+        assertCaughtUp(frames)
+        waitUntil(2_000) { station.connections[1].ended }
+        assertTrue("standby not dropped", station.connections[1].ended)
+        assertFalse("recovered connection was dropped", first.ended)
     }
 
     @Test

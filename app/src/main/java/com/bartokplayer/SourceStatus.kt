@@ -22,7 +22,8 @@ object SourceStatus {
     const val ARCHIVE = "Archívum"
     const val NO_NETWORK = "Nincs internetkapcsolat – újrapróbálkozás…"
     const val NOT_RESPONDING = "a szerver nem válaszol"
-    const val NO_DATA = "a szerver nem küld adatot"
+    // Neutral on purpose: a WiFi access-point switch looks the same from here as a stalled server.
+    const val NO_DATA = "nem érkezik adat"
 
     /** Why fetching failed, in words, from the first recognisable cause in [error]'s chain. */
     fun reason(error: Throwable): String {
@@ -45,7 +46,11 @@ object SourceStatus {
     /** Nothing is playing and we keep retrying. */
     fun stuck(source: String, reason: String) = "$source: $reason – újrapróbálkozás…"
 
-    /** Audio arrives, but slower than it plays ([ratio] of real time), so playback keeps running dry. */
+    /**
+     * Audio arrives, but slower than it plays ([ratio] of real time), so playback keeps running dry.
+     * Doesn't name a culprit — a weak or roaming WiFi and a struggling server look alike here. The
+     * percentage is rounded to 5 so the line doesn't change every couple of seconds.
+     */
     fun slow(source: String, ratio: Double) =
-        "$source: a szerver lassabban küldi, mint ahogy szól (~${(ratio * 100).roundToInt()}%), ezért akadozik"
+        "$source: lassabban érkezik, mint ahogy szól (~${(ratio * 20).roundToInt() * 5}%), ezért akadozik"
 }

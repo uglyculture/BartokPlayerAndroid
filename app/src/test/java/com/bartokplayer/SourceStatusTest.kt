@@ -37,7 +37,7 @@ class SourceStatusTest {
             SourceStatus.stuck(SourceStatus.ARCHIVE, SourceStatus.NOT_RESPONDING)
         )
         assertEquals(
-            "Élő adás: a szerver lassabban küldi, mint ahogy szól (~68%), ezért akadozik",
+            "Élő adás: lassabban érkezik, mint ahogy szól (~70%), ezért akadozik",
             SourceStatus.slow(SourceStatus.LIVE, 0.68)
         )
     }

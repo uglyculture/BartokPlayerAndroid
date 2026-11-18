@@ -174,11 +174,13 @@ class PlaybackService : MediaSessionService() {
     private val statusCheckMs = 2_000L
     private val stuckBeforeStatusMs = 6_000L      // silent this long before blaming the source
     private val slowRatio = 0.9                   // delivered below this × real time → it stutters
+    private val slowClearRatio = 0.95             // …and the line stays until it's back above this
     private val recentBreakMs = 90_000L           // …said only once it has actually stuttered
     private var statusRunnable: Runnable? = null
     private var publishedStatus: String? = null
     private var stuckSinceMs = 0L                 // playback wanted but silent since; 0 while it plays
     private var lastAudibleBreakMs = 0L
+    private var slowShown = false                 // hysteresis: the "slow" line blinked on and off
     // Last failed ExoPlayer load (archive, simple mode); the ring's recorder keeps its own.
     @Volatile private var lastLoadError: Pair<Long, Throwable>? = null
     // (wall ms, buffered position ms) per check for the current item: how fast audio arrives.
@@ -845,6 +847,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun resetSourceStatus() {
         stuckSinceMs = 0L
+        slowShown = false
         lastLoadError = null
         deliverySamples.clear()
         deliveryItem = null
@@ -897,16 +900,18 @@ class PlaybackService : MediaSessionService() {
             }
             return SourceStatus.stuck(source, stuckReason(now))
         }
-        // Playing, but it stalled lately and audio keeps arriving too slowly for it to last. (Both
-        // windows: right after a gap the long one still dips while the source is fine again.)
+        // Playing, but it stalled lately and audio keeps arriving too slowly for it to last. Raised
+        // only when both windows agree (right after a gap the long one still dips while the source is
+        // fine again), then held until delivery has clearly recovered — near the threshold it used to
+        // blink on and off every couple of seconds (field log, Nov 17).
         val long = deliveryRatio(30_000L)
         val recent = deliveryRatio(10_000L)
-        if (long != null && recent != null && long < slowRatio && recent < slowRatio &&
-            now - lastAudibleBreakMs < recentBreakMs
-        ) {
-            return SourceStatus.slow(source, long)
+        slowShown = when {
+            long == null || now - lastAudibleBreakMs >= recentBreakMs -> false
+            slowShown -> long < slowClearRatio
+            else -> recent != null && long < slowRatio && recent < slowRatio
         }
-        return null
+        return if (slowShown && long != null) SourceStatus.slow(source, long) else null
     }
 
     private fun stuckReason(now: Long): String {

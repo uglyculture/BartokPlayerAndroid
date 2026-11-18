@@ -65,6 +65,13 @@ class LiveBuffer(
         // the player runs dry, when the current connection fails, or after this long — kept well
         // inside the 90s the servers were measured to hold.
         private const val STANDBY_MAX_PARK_MS = 60_000L
+        // With the player dry, a just-connected standby still waits this long for the current
+        // connection. The standby connecting shows the network is back (e.g. after a WiFi access-
+        // point switch), which is just when a surviving connection resumes and replays everything —
+        // nothing skipped, and a lead the length of the gap. Waiting is free: after a break the player
+        // needs 5s of audio, a fresh standby holds only its ~1.5s connect burst, and its audio keeps
+        // queuing while it waits, so either way playback resumes ~3.5s after the standby connected.
+        private const val STARVED_GRACE_MS = 3_000L
         private const val WATCHDOG_TICK_MS = 500L
         private const val STANDBY_POLL_MS = 250L
     }
@@ -350,9 +357,10 @@ class LiveBuffer(
      * queues its audio. Returns it once it has taken over as the recorder's connection, or null when
      * it was dropped — the current connection delivered again (nothing lost), or the recorder stopped.
      *
-     * It takes over when the player runs dry, when the current connection fails, or after
-     * [STANDBY_MAX_PARK_MS]. However long it waited, only the audio between the stall and the
-     * standby's connect is skipped, and with a lead left in the ring nothing is heard at all.
+     * It takes over when the current connection fails, when the player has run dry (after
+     * [STARVED_GRACE_MS]), or after [STANDBY_MAX_PARK_MS]. However long it waited, only the audio
+     * between the stall and the standby's connect is skipped, and with a lead left in the ring
+     * nothing is heard at all.
      */
     private fun runStandby(silentMs: Long): HttpURLConnection? {
         val stalledAt = writePos
@@ -377,8 +385,8 @@ class LiveBuffer(
                 while (isCurrentWatchdog() && writePos == stalledAt) {
                     val parkedMs = System.currentTimeMillis() - connectedAt
                     val reason = when {
-                        playerStarved -> "player ran dry"
                         readingSinceMs == 0L -> "current connection failed"
+                        playerStarved && parkedMs >= STARVED_GRACE_MS -> "player ran dry"
                         parkedMs >= STANDBY_MAX_PARK_MS -> "current connection still silent"
                         else -> null
                     }
