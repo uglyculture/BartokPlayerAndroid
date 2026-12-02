@@ -135,6 +135,45 @@ class LiveBufferRecorderTest {
     }
 
     @Test
+    fun liveNeverOpensAcrossABreakInTheRecording() {
+        // The recorder's connection goes quiet and no standby gets through for a while (the phone
+        // asleep while paused, an outage), so the ring has a hole. Live opened after that must start
+        // past the hole, not on the audio from before it and then jump (field log, Dec 1 21:58).
+        startRecording()
+        val first = station.connections[0]
+
+        station.refusing = true
+        first.paused = true
+        Thread.sleep(9_000)                      // standby attempts at ~4s, 5s, 7s are all refused
+        station.refusing = false
+        waitUntil(8_000) { station.connections.size == 2 }
+        assertEquals("standby connected", 2, station.connections.size)
+        first.closeFromServer()                  // hands over to the standby
+        Thread.sleep(1_000)
+
+        val gaps = gapsOf(ringFrames())
+        assertEquals("expected one break: $gaps", 1, gaps.size)
+        val breakSec = (gaps[0].second - gaps[0].first) / FRAMES_PER_SEC.toDouble()
+        assertTrue("break only ${breakSec}s", breakSec >= 6.0)
+
+        liveBuffer.escalateLead()                // 20s: the lead now reaches back past the break
+        val fromEdge = ringFrames(from = liveBuffer.edgeByte())
+        assertTrue("nothing recorded after the edge", fromEdge.isNotEmpty())
+        assertEquals("live opens across the break", emptyList<Pair<Long, Long>>(), gapsOf(fromEdge))
+    }
+
+    @Test
+    fun liveOpensTheLeadBehindTheHeadWhenTheRecordingIsContinuous() {
+        startRecording()
+        Thread.sleep(3_000)                      // > the 4s lead recorded
+        val before = liveBuffer.writtenBytes()
+        val edge = liveBuffer.edgeByte()
+        val after = liveBuffer.writtenBytes()
+        val lead = 4 * FRAMES_PER_SEC * FRAME_BYTES
+        assertTrue("edge $edge not 4s behind the head ($before..$after)", edge in (before - lead)..(after - lead))
+    }
+
+    @Test
     fun noStandbyWhileDataFlows() {
         startRecording()
         Thread.sleep(6_000)
@@ -153,12 +192,15 @@ class LiveBufferRecorderTest {
         Thread.sleep(2_000)
     }
 
-    /** Recorded frame numbers in ring order. A splice may cut a frame short; those are skipped. */
-    private fun ringFrames(): List<Long> {
+    /**
+     * Recorded frame numbers in ring order, from logical byte [from] (the test ring never wraps). A
+     * splice or [from] may cut a frame short; those are skipped.
+     */
+    private fun ringFrames(from: Long = 0L): List<Long> {
         val size = liveBuffer.writtenBytes().toInt()
         val data = ring.readBytes().copyOf(size)
         val frames = ArrayList<Long>()
-        var i = 0
+        var i = from.toInt()
         while (i + FRAME_BYTES <= size) {
             val whole = isMagic(data, i) && (i + FRAME_BYTES == size || isMagic(data, i + FRAME_BYTES))
             if (whole) {
@@ -198,6 +240,8 @@ class LiveBufferRecorderTest {
         private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
         private val startNs = System.nanoTime()
         val connections = CopyOnWriteArrayList<Conn>()
+        /** Out of reach: new connections are hung up on at once (not counted in [connections]). */
+        @Volatile var refusing = false
 
         init {
             Thread({ acceptLoop() }, "FakeStation").apply { isDaemon = true }.start()
@@ -211,6 +255,10 @@ class LiveBufferRecorderTest {
         private fun acceptLoop() {
             while (!server.isClosed) {
                 val socket = try { server.accept() } catch (_: IOException) { return }
+                if (refusing) {
+                    try { socket.close() } catch (_: IOException) {}
+                    continue
+                }
                 Conn(socket).also { connections += it }.start()
             }
         }

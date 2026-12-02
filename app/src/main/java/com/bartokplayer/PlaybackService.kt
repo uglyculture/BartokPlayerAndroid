@@ -112,12 +112,12 @@ class PlaybackService : MediaSessionService() {
     private var liveSilentSinceMs = 0L
     // Shorter pauses resume in place (seamless, just time-shifted); longer ones re-open live.
     private val liveResumeStaleMs = 30_000L
-    // A recorder that wrote nothing for this long no longer has a live edge. Healthy, it writes many
-    // times a second, and a stalled connection either catches up or is replaced by LiveBuffer's
-    // standby within seconds of the player running dry; a pause is what exceeds it — the phone
-    // suspends the recorder with the CPU once the player drops its wake lock, so the ring stops at
-    // the moment of the pause.
-    private val recorderStaleMs = 15_000L
+    // Live that opens on audio more than this much older than it should be (now minus the lead) is
+    // stale. Healthy, the ring's edge is current to within a second or two, and a stalled connection
+    // either catches up or is replaced by LiveBuffer's standby within seconds of the player running
+    // dry; a pause is what exceeds it — the phone suspends the recorder with the CPU once the player
+    // drops its wake lock, so the ring stops at the moment of the pause.
+    private val liveEdgeStaleMs = 15_000L
 
     // --- Buffering strategy ---
     // true (default) = simple: ExoPlayer plays the live URL directly. Low latency, no recorder and
@@ -360,9 +360,21 @@ class PlaybackService : MediaSessionService() {
                     Player.STATE_IDLE -> {
                         DebugLogger.i("  Player IDLE")
                         cancelBufferingTimeout()
-                        // Stopped on purpose (e.g. the sleep timer ran out) — a returning speaker
-                        // mustn't start it again. Idle from an error isn't that; it's re-opened.
-                        if (player.playerError == null) speakerWatcher?.cancel("playback stopped")
+                        // Idle without an error is a stop; idle from an error is re-opened instead.
+                        if (player.playerError == null) {
+                            // On purpose (e.g. the sleep timer ran out): a returning speaker
+                            // mustn't start it again.
+                            speakerWatcher?.cancel("playback stopped")
+                            // A stop that leaves playWhenReady set (a STOP media key, e.g. from a
+                            // Bluetooth device) still means stopped. Left like that, nothing paused
+                            // the recorder — it ran on for two hours, the status line claiming a
+                            // retry, and the stale ring was what live opened on next (Nov 30 20:28).
+                            // Our own stops before a reconnect keep playback wanted, deliberately.
+                            if (player.playWhenReady && !inRetryState && raceJob?.isActive != true) {
+                                DebugLogger.i("  Stopped with playback still wanted — completing the stop")
+                                player.playWhenReady = false
+                            }
+                        }
                     }
                     else -> cancelBufferingTimeout()
                 }
@@ -994,17 +1006,23 @@ class PlaybackService : MediaSessionService() {
         }
         val lb = liveBuffer ?: return
         adaptiveLoadControl.setSimpleMode(false)
-        // "Live" is a lead behind the last byte written; after a pause that byte is from the pause,
-        // so the edge would replay the old tail before any new audio. Record a fresh ring instead
-        // (older history is still reachable from the archive).
-        if (lb.isRunning() && lb.dataIdleMs() > recorderStaleMs) {
-            DebugLogger.i("goLive: recorder wrote nothing for ${lb.dataIdleMs() / 1000}s — " +
-                    "restarting it instead of playing its stale edge")
-            lb.stop()
-        }
         ensureRecorder()
         cancelLiveEdgeExtension()
-        val open = lb.openEdge()
+        var open = lb.openEdge()
+        // "Live" is a lead behind the last byte written. A recorder that slept with the phone while
+        // paused holds an edge from the moment of the pause, and the edge would replay that old tail
+        // before any new audio. How recently it wrote proves nothing: woken by the same tap that
+        // resumes, its standby may have written a moment ago (Nov 30 22:30: 26s of audio from two
+        // hours earlier). So judge the audio itself, and record a fresh ring if it's stale (older
+        // history is still reachable from the archive).
+        val staleMs = System.currentTimeMillis() - lb.leadSeconds() * 1000L - open.startMs
+        if (staleMs > liveEdgeStaleMs) {
+            DebugLogger.i("goLive: the ring's edge is ${staleMs / 1000}s older than live — " +
+                    "restarting the recorder instead of playing it")
+            lb.stop()
+            ensureRecorder()
+            open = lb.openEdge()
+        }
         DebugLogger.i("goLive: buffer edge uri=${open.uri} start=${open.startMs}")
         playbackMode = PlaybackMode.LIVE
         windowStartMs = open.startMs

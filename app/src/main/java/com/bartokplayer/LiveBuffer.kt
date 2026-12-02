@@ -51,6 +51,9 @@ class LiveBuffer(
         // holds that much (back from the past or the archive) — see [escalateLead]. A stall the
         // server replays doesn't eat into it; only a connection that has to be replaced does.
         private val LEAD_SECONDS = longArrayOf(4L, 20L, 45L)
+        // A gap between two connections at least this long is a break that live won't open across.
+        // An ordinary standby takeover leaves ~4s (its connect burst then covers ~1.5s of that).
+        private const val BREAK_MS = 5_000L
 
         private const val CONNECT_TIMEOUT_MS = 8_000
         // Last resort only: a silent connection is normally alive (the server replays what it
@@ -143,13 +146,6 @@ class LiveBuffer(
     fun hasOpenConnection(): Boolean = running && readingSinceMs != 0L
 
     /**
-     * How long the recorder has gone without writing audio (counted from [start] until the first
-     * bytes). Paused, the phone suspends the recorder along with the CPU, so a "running" recorder
-     * can hold an edge that is minutes old.
-     */
-    fun dataIdleMs(): Long = System.currentTimeMillis() - lastDataMs
-
-    /**
      * Raise the live lead after an audible break. It takes effect the next time live is opened on a
      * ring that already holds that much — never by holding the current break silent for longer (that
      * cost 17–42s of extra silence per break). Returns false once the ladder is exhausted.
@@ -169,10 +165,42 @@ class LiveBuffer(
         playerStarved = starved
     }
 
-    /** Open spec for "live": [leadSeconds] behind the write head (clamped to what the ring holds). */
-    fun openEdge(): Open = lock.withLock {
-        val byte = max(floorByteLocked(), writePos - leadSeconds() * BYTES_PER_SEC).coerceAtLeast(0L)
-        Open(uriFor(byte), timeAtLogicalLocked(byte))
+    /**
+     * Open spec for "live": [leadSeconds] behind the write head (clamped to what the ring holds), but
+     * never back across a break in the recording. Audio from before a reconnect that skipped is older
+     * than the lead promises — after a pause, it's whatever was on air as the phone fell asleep, so
+     * live would start with that and then jump to the present (field log, Dec 1 21:58: 18s of it).
+     * Opening after the break costs only that much of the lead.
+     */
+    fun openEdge(): Open {
+        val byte = edgeByte()
+        return lock.withLock { Open(uriFor(byte), timeAtLogicalLocked(byte)) }
+    }
+
+    /** The ring position "live" opens at — see [openEdge]. */
+    internal fun edgeByte(): Long {
+        var skippedBreakMs = 0L
+        val edge = lock.withLock {
+            var byte = max(floorByteLocked(), writePos - leadSeconds() * BYTES_PER_SEC).coerceAtLeast(0L)
+            // Newest break first: only the last one inside the window matters.
+            for (i in marks.indices.reversed()) {
+                if (i == 0 || marks[i].byte <= byte) break
+                val prev = marks[i - 1]
+                val segmentEndMs = prev.wallMs + (marks[i].byte - prev.byte) * 1000L / BYTES_PER_SEC
+                val breakMs = marks[i].wallMs - segmentEndMs
+                if (breakMs >= BREAK_MS) {
+                    byte = marks[i].byte
+                    skippedBreakMs = breakMs
+                    break
+                }
+            }
+            byte
+        }
+        if (skippedBreakMs > 0L) {
+            DebugLogger.i("LiveBuffer: live opens after a ${skippedBreakMs / 1000}s break in the " +
+                    "recording, not before it")
+        }
+        return edge
     }
 
     /** Open spec for an absolute time, clamped into the retained window. */
