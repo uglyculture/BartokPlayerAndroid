@@ -43,6 +43,11 @@ object SourceStatus {
 
     private fun httpReason(code: Int) = "a szerver hibát jelez (HTTP $code)"
 
+    /** Paused because the Bluetooth speaker dropped; playback resumes by itself if it reconnects. */
+    fun speakerGone(name: String) =
+        (if (name.isBlank()) "Megszakadt a Bluetooth-kapcsolat" else "$name: megszakadt a Bluetooth-kapcsolat") +
+            " – ha visszacsatlakozik, folytatódik a lejátszás"
+
     /** Nothing is playing and we keep retrying. */
     fun stuck(source: String, reason: String) = "$source: $reason – újrapróbálkozás…"
 

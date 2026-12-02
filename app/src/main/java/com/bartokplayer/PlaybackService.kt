@@ -188,6 +188,8 @@ class PlaybackService : MediaSessionService() {
     private var deliveryItem: MediaItem? = null
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    // Resumes playback when the Bluetooth speaker that dropped out comes back (walked out of range).
+    private var speakerWatcher: SpeakerReturnWatcher? = null
     private var lastPlaybackReadyTime = 0L
     private var playbackStartCount = 0
 
@@ -208,6 +210,12 @@ class PlaybackService : MediaSessionService() {
         DebugLogger.i("Buffering strategy: ${if (simpleBuffering) "SIMPLE (direct stream)" else "DVR ring"}")
 
         adaptiveLoadControl = AdaptiveLoadControl()
+
+        speakerWatcher = SpeakerReturnWatcher(
+            this, handler,
+            onWaitChanged = ::onSpeakerWaitChanged,
+            onReturned = ::resumeOnSpeakerReturn
+        ).also { it.start() }
 
         // Single live downloader feeding a local ring; ExoPlayer reads it via livebuffer:// URIs.
         // Archive (https) media items fall through to the HTTP source.
@@ -352,6 +360,9 @@ class PlaybackService : MediaSessionService() {
                     Player.STATE_IDLE -> {
                         DebugLogger.i("  Player IDLE")
                         cancelBufferingTimeout()
+                        // Stopped on purpose (e.g. the sleep timer ran out) — a returning speaker
+                        // mustn't start it again. Idle from an error isn't that; it's re-opened.
+                        if (player.playerError == null) speakerWatcher?.cancel("playback stopped")
                     }
                     else -> cancelBufferingTimeout()
                 }
@@ -386,7 +397,14 @@ class PlaybackService : MediaSessionService() {
                     if (isLiveMode() && liveSilentSinceMs == 0L) {
                         liveSilentSinceMs = System.currentTimeMillis()
                     }
+                    // The output went away under us — typically the Bluetooth speaker dropping out
+                    // of range. Wait for it to come back. (Before Media3 hears of the pause: the
+                    // foreground decision it is about to make depends on this.)
+                    if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
+                        speakerWatcher?.onBecameNoisy()
+                    }
                 } else {
+                    speakerWatcher?.cancel("playback resumed")
                     // Playback (re)wanted — never let a pending stop kill the recorder now.
                     cancelRecorderStop()
                     // Staleness was already judged by LiveResumePlayer before this resume got here.
@@ -480,6 +498,7 @@ class PlaybackService : MediaSessionService() {
         DebugLogger.i("=== PlaybackService.onDestroy ===")
         DebugLogger.i("Total playback-ready count this session: $playbackStartCount")
         handler.removeCallbacksAndMessages(null)
+        speakerWatcher?.stop()
         raceJob?.cancel()
         serviceScope.cancel()
         if (::prefs.isInitialized) prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
@@ -886,8 +905,11 @@ class PlaybackService : MediaSessionService() {
         val state = player.playbackState
         val stuck = player.playWhenReady && state != Player.STATE_READY && state != Player.STATE_ENDED
         if (!stuck) stuckSinceMs = 0L else if (stuckSinceMs == 0L) stuckSinceMs = now
-        publishStatus(if (player.playWhenReady) judgeSource(now) else null)
+        publishStatus(if (player.playWhenReady) judgeSource(now) else pausedStatus())
     }
+
+    /** The one thing worth saying while paused: that a dropped speaker coming back will resume it. */
+    private fun pausedStatus(): String? = speakerWatcher?.waitingFor?.let { SourceStatus.speakerGone(it) }
 
     private fun judgeSource(now: Long): String? {
         val source = if (playbackMode == PlaybackMode.ARCHIVE) SourceStatus.ARCHIVE else SourceStatus.LIVE
@@ -1130,6 +1152,47 @@ class PlaybackService : MediaSessionService() {
         if (liveSilentSinceMs == 0L || !isLiveMode()) return false
         if (playbackMode == PlaybackMode.LIVE && liveBuffer?.isRunning() != true) return true
         return System.currentTimeMillis() - liveSilentSinceMs >= liveResumeStaleMs
+    }
+
+    /**
+     * Media3 (1.5) leaves the foreground the moment playback pauses. While a dropped speaker may
+     * still come back, stay in it: from the background, Android 12+ can refuse to re-enter the
+     * foreground and Android 15+ refuses audio focus outright, so the resume minutes later would
+     * fail without a sound. Bounded by SpeakerReturnWatcher.WAIT_MS.
+     */
+    @OptIn(UnstableApi::class)
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        super.onUpdateNotification(session, startInForegroundRequired || speakerWatcher?.isWaiting == true)
+    }
+
+    private fun onSpeakerWaitChanged() {
+        val session = mediaSession ?: return
+        val player = session.player
+        refreshSourceStatus(player)
+        // Media3 only re-decides the foreground on player events, and a wait that ends while still
+        // paused (the speaker never came back) brings none — release the foreground here. Paused, so
+        // Media3's own answer would be "not required" too.
+        if (!player.playWhenReady && speakerWatcher?.isWaiting != true) {
+            onUpdateNotification(session, false)
+        }
+    }
+
+    /** The speaker that dropped out is back: carry on as if it had never left. */
+    private fun resumeOnSpeakerReturn() {
+        val player = mediaSession?.player ?: return
+        publishStatus(null)
+        if (player.playWhenReady) return
+        val playheadMs = windowStartMs + player.currentPosition.coerceAtLeast(0L)
+        when {
+            // Still loaded: a plain resume, through LiveResumePlayer — so live that went stale while
+            // the speaker was away re-opens at the live edge instead of replaying the old buffer, and
+            // the archive continues where it paused.
+            player.playbackState != Player.STATE_IDLE -> player.play()
+            // An error while paused (ignored then) left the player idle: re-open where it stood.
+            playbackMode == PlaybackMode.ARCHIVE -> loadAod(player, playheadMs)
+            playbackMode == PlaybackMode.BUFFER_PAST -> playBufferAt(player, playheadMs)
+            else -> goLive(player)
+        }
     }
 
     /**
