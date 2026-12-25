@@ -19,6 +19,7 @@ Android app that streams and plays Bartók Rádió (Hungarian classical music ra
   - `MainActivity.kt` — Compose UI, MediaController connection, schedule display
   - `PlaybackService.kt` — MediaSessionService with ExoPlayer, stream failover
   - `ProgramSchedule.kt` — Fetches program schedule XML from mediaklikk.hu
+  - `Separators.kt` — Subprogramme start times, and reading them from descriptions
 - `app/src/main/assets/streams.txt` — Stream URLs
 - `app/src/main/res/` — Android resources (icons, themes, strings)
 

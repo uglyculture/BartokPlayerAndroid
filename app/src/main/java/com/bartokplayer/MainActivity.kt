@@ -84,6 +84,8 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -147,6 +149,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -1143,7 +1146,9 @@ fun BartokPlayerScreen(
                     NowProgramCard(
                         program = program,
                         isLive = isLive,
+                        focusMs = focusMs,
                         nowMs = nowMs,
+                        onTimeTravel = onTimeTravel,
                         isFavorite = isFavorite(program),
                         onToggleFavorite = { onToggleFavorite(program) }
                     )
@@ -1488,6 +1493,12 @@ fun PlaybackBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val separators = remember(focusProgram) {
+                    DescriptionTimes.parse(focusProgram).separators
+                }
+                if (separators.isNotEmpty()) {
+                    SeparatorStepper(separators, focusMs, nowMs, onTimeTravel)
+                }
                 // While dragging, follow the finger locally; only jump (reload AOD) on release.
                 var dragValue by remember { mutableStateOf<Float?>(null) }
                 BoxWithConstraints {
@@ -1508,8 +1519,20 @@ fun PlaybackBar(
                             inactiveTrackColor = Color(0xFF333333)
                         )
                     )
+                    val thumbRadius = 10.dp
+                    // A tick where each subprogramme starts.
+                    separators.forEach { item ->
+                        val at = (item.startMs - progStart).toFloat() / span
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .offset(x = thumbRadius + (maxWidth - thumbRadius * 2) * at - 0.5.dp)
+                                .width(1.dp)
+                                .height(10.dp)
+                                .background(DimText)
+                        )
+                    }
                     if (!isLive) {
-                        val thumbRadius = 10.dp
                         val markerX = thumbRadius + (maxWidth - thumbRadius * 2) * playableFraction
                         Box(
                             modifier = Modifier
@@ -1598,6 +1621,52 @@ fun PlaybackBar(
     }
 }
 
+/** The subprogramme under the playhead, between buttons that step to the previous / next one. */
+@Composable
+private fun SeparatorStepper(
+    separators: List<Separator>,
+    focusMs: Long,
+    nowMs: Long,
+    onTimeTravel: (Long) -> Unit
+) {
+    val current = separators.getOrNull(separators.indexAt(focusMs))
+    val previous = separators.previousFrom(focusMs)
+    val next = separators.nextFrom(focusMs, nowMs)
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            onClick = { previous?.let { onTimeTravel(it.startMs) } },
+            enabled = previous != null,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Icon(
+                Icons.Filled.SkipPrevious,
+                contentDescription = "Előző műsorszám",
+                tint = if (previous != null) Cyan else Color(0xFF3A3A3A)
+            )
+        }
+        Text(
+            text = current?.let { (if (it.isGuess) "~ " else "") + it.title }.orEmpty(),
+            fontSize = 12.sp,
+            color = DimText,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        IconButton(
+            onClick = { next?.let { onTimeTravel(it.startMs) } },
+            enabled = next != null,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Icon(
+                Icons.Filled.SkipNext,
+                contentDescription = "Következő műsorszám",
+                tint = if (next != null) Cyan else Color(0xFF3A3A3A)
+            )
+        }
+    }
+}
+
 /**
  * The current program's card — the default view, and the focused item of [DaySchedule], so it
  * looks identical whether the rest of the day is showing or not.
@@ -1606,7 +1675,9 @@ fun PlaybackBar(
 fun NowProgramCard(
     program: ProgramInfo,
     isLive: Boolean,
+    focusMs: Long,
     nowMs: Long,
+    onTimeTravel: (Long) -> Unit,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit
 ) {
@@ -1616,6 +1687,9 @@ fun NowProgramCard(
     ProgramCard(
         label = if (isLive) "Most" else "Most szól",
         program = program,
+        focusMs = focusMs,
+        nowMs = nowMs,
+        onTimeTravel = onTimeTravel,
         accentColor = YellowAccent,
         isFavorite = isFavorite,
         onToggleFavorite = onToggleFavorite,
@@ -1772,6 +1846,7 @@ fun DaySchedule(
                     ScheduleRow(
                         program = program,
                         timeFormat = timeFormat,
+                        nowMs = nowMs,
                         isFuture = program.start.time > nowMs,
                         expanded = rowExpanded,
                         interactive = expanded,
@@ -1873,6 +1948,7 @@ private fun ScheduleDayHeader(
 private fun ScheduleRow(
     program: ProgramInfo,
     timeFormat: SimpleDateFormat,
+    nowMs: Long,
     isFuture: Boolean,
     expanded: Boolean,
     interactive: Boolean,
@@ -1929,10 +2005,12 @@ private fun ScheduleRow(
                     .padding(start = 68.dp, end = 16.dp, bottom = 8.dp)
             ) {
                 if (program.description.isNotBlank()) {
-                    Text(
-                        text = program.description,
+                    ProgramDescription(
+                        program = program,
+                        focusMs = null,
+                        nowMs = nowMs,
+                        onTimeTravel = onTimeTravel,
                         fontSize = 12.sp,
-                        color = DimText,
                         lineHeight = 16.sp
                     )
                     Spacer(Modifier.height(8.dp))
@@ -2664,6 +2742,9 @@ fun ResumeArchiveCard(
 fun ProgramCard(
     label: String,
     program: ProgramInfo,
+    focusMs: Long,
+    nowMs: Long,
+    onTimeTravel: (Long) -> Unit,
     accentColor: Color,
     showDescription: Boolean = true,
     isFavorite: Boolean = false,
@@ -2716,17 +2797,111 @@ fun ProgramCard(
             }
             if (showDescription && program.description.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                // Format numbered items onto new lines (same as Windows version)
-                val formatted = program.description
-                    .replace(Regex(",\\s+(\\d+\\.\\s+\\S)"), "\n$1")
                 // The currently-playing program always shows its full description.
-                Text(
-                    text = formatted,
+                ProgramDescription(
+                    program = program,
+                    focusMs = focusMs,
+                    nowMs = nowMs,
+                    onTimeTravel = onTimeTravel,
                     fontSize = 13.sp,
-                    color = DimText,
                     lineHeight = 18.sp
                 )
             }
+        }
+    }
+}
+
+/**
+ * A programme's description, with the subprogrammes it lists times for as rows that jump there.
+ * [focusMs] is the playhead when this programme is the one playing, which highlights its current
+ * item; null otherwise.
+ */
+@Composable
+private fun ProgramDescription(
+    program: ProgramInfo,
+    focusMs: Long?,
+    nowMs: Long,
+    onTimeTravel: (Long) -> Unit,
+    fontSize: TextUnit,
+    lineHeight: TextUnit
+) {
+    val parsed = remember(program) { DescriptionTimes.parse(program) }
+
+    @Composable
+    fun Prose(text: String) {
+        if (text.isBlank()) return
+        Text(
+            // Format numbered items onto new lines (same as Windows version)
+            text = text.replace(Regex(",\\s+(\\d+\\.\\s+\\S)"), "\n$1"),
+            fontSize = fontSize,
+            color = DimText,
+            lineHeight = lineHeight
+        )
+    }
+
+    Column {
+        Prose(parsed.intro)
+        if (parsed.separators.isNotEmpty()) {
+            SeparatorList(parsed.separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
+        }
+        Prose(parsed.outro)
+    }
+}
+
+/**
+ * Subprogrammes with their start times; tapping one that has already been broadcast plays from
+ * there. Works from any list of [Separator]s, wherever their times came from.
+ */
+@Composable
+private fun SeparatorList(
+    separators: List<Separator>,
+    focusMs: Long?,
+    nowMs: Long,
+    onTimeTravel: (Long) -> Unit,
+    fontSize: TextUnit,
+    lineHeight: TextUnit
+) {
+    val timeFormat = remember { SimpleDateFormat("H:mm", Locale.getDefault()) }
+    val current = if (focusMs == null) -1 else separators.indexAt(focusMs)
+
+    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+        separators.forEachIndexed { index, item ->
+            val aired = item.startMs <= nowMs
+            val color = when {
+                index == current -> Cyan
+                aired -> Color.White
+                else -> Color(0xFF555555)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = aired) { onTimeTravel(item.startMs) }
+                    // Works of a concert sit under it.
+                    .padding(start = if (item.group != null) 12.dp else 0.dp, top = 6.dp, bottom = 6.dp)
+            ) {
+                Text(
+                    text = (if (item.isGuess) "~" else "") + timeFormat.format(java.util.Date(item.startMs)),
+                    fontSize = fontSize,
+                    lineHeight = lineHeight,
+                    color = if (aired) Cyan else color,
+                    modifier = Modifier.width(44.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        fontSize = fontSize,
+                        lineHeight = lineHeight,
+                        fontWeight = if (index == current) FontWeight.SemiBold else FontWeight.Normal,
+                        color = color
+                    )
+                    if (item.detail.isNotEmpty()) {
+                        Text(item.detail, fontSize = fontSize, lineHeight = lineHeight, color = DimText)
+                    }
+                }
+            }
+        }
+        if (separators.any { it.isGuess }) {
+            Text("~ bizonytalan időpont", fontSize = 11.sp, color = DimText)
         }
     }
 }

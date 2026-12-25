@@ -11,6 +11,7 @@ The app connects directly to the 320 kbps MP3 stream (`mr3hq.mp3`) which is not 
 - One-tap playback of Bartok Radio in 320 kbps
 - Background playback with media notification (play/pause from lock screen)
 - Live program schedule from mediaklikk.hu
+- Jump between the works or segments of a programme, when its description lists their times
 - Automatic reconnection and stream failover (MP3 + OGG Vorbis)
 - Minimal dark theme UI
 
