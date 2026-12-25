@@ -16,7 +16,9 @@ data class ProgramInfo(
     val title: String,
     val start: Date,
     val end: Date,
-    val description: String
+    val description: String,
+    /** Works found in the audio by the server, if any. See [RecognisedWorks]. */
+    val recognised: List<Separator> = emptyList()
 )
 
 /**
