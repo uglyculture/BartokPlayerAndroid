@@ -129,6 +129,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -153,6 +154,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -344,11 +347,44 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Works found by the recognition server: finished programmes per day, and the pieces
+                // announced so far in the one on air.
+                val recognisedDays = remember { mutableStateMapOf<String, List<RecognisedProgram>>() }
+                var recognisedNow by remember { mutableStateOf<RecognisedProgram?>(null) }
+                suspend fun loadRecognised(ms: Long) {
+                    if (!RecognisedWorks.isEnabled || ms > System.currentTimeMillis()) return
+                    val key = dayKey(ms)
+                    RecognisedWorks.fetchDay(key)?.let { recognisedDays[key] = it }
+                }
+                fun withRecognised(program: ProgramInfo): ProgramInfo {
+                    val days = recognisedDays[dayKey(program.start.time)].orEmpty()
+                    val works = RecognisedWorks.find(program, days)
+                        .ifEmpty { RecognisedWorks.find(program, listOfNotNull(recognisedNow)) }
+                    return if (works.isEmpty()) program else program.copy(recognised = works)
+                }
+                // Only while the app is on screen; the playing day is re-read now and then because
+                // a programme's full list appears a few minutes after it ends.
+                LaunchedEffect(Unit) {
+                    if (!RecognisedWorks.isEnabled) return@LaunchedEffect
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        var round = 0
+                        while (isActive) {
+                            RecognisedWorks.fetchNow()?.let { recognisedNow = it }
+                            if (round++ % 10 == 0) {
+                                loadRecognised(if (isLive) System.currentTimeMillis() else playheadMs)
+                            }
+                            delay(30_000L)
+                        }
+                    }
+                }
+
                 // Programs for the playhead's day — drives the scrubber + "Most szól" card. Re-fetches
                 // only when the day changes (the key is the day string, not the ticking playhead).
                 val playDayMs = if (isLive) nowMs else playheadMs
                 LaunchedEffect(dayKey(playDayMs)) {
-                    playPrograms = programsForDay(if (isLive) System.currentTimeMillis() else playheadMs)
+                    val dayMs = if (isLive) System.currentTimeMillis() else playheadMs
+                    playPrograms = programsForDay(dayMs)
+                    loadRecognised(dayMs)
                 }
 
                 // Favorites saved before descriptions were stored: fill them in from their day's
@@ -385,9 +421,10 @@ class MainActivity : ComponentActivity() {
                     programsForDay(dayMsFor(listDayOffset))
                     programsForDay(dayMsFor(listDayOffset + 1))
                     programsForDay(dayMsFor(listDayOffset - 1))
+                    loadRecognised(dayMsFor(listDayOffset))
                 }
                 val getDayPrograms: (Int) -> List<ProgramInfo> = { off ->
-                    scheduleCache[dayKey(dayMsFor(off))] ?: emptyList()
+                    scheduleCache[dayKey(dayMsFor(off))].orEmpty().map(::withRecognised)
                 }
                 val getDayLabel: (Int) -> String = { off ->
                     val ms = dayMsFor(off)
@@ -719,7 +756,7 @@ class MainActivity : ComponentActivity() {
                     isLive = isLive,
                     playheadMs = playheadMs,
                     nowMs = nowMs,
-                    playPrograms = playPrograms,
+                    playPrograms = playPrograms.map(::withRecognised),
                     listDayOffset = listDayOffset,
                     getDayPrograms = getDayPrograms,
                     getDayLabel = getDayLabel,
@@ -1645,7 +1682,7 @@ private fun SeparatorStepper(
             )
         }
         Text(
-            text = current?.let { (if (it.isGuess) "~ " else "") + it.title }.orEmpty(),
+            text = current?.let { (if (it.isGuess) "~ " else "") + it.playingTitle }.orEmpty(),
             fontSize = 12.sp,
             color = DimText,
             textAlign = TextAlign.Center,
@@ -2004,7 +2041,7 @@ private fun ScheduleRow(
                     .fillMaxWidth()
                     .padding(start = 68.dp, end = 16.dp, bottom = 8.dp)
             ) {
-                if (program.description.isNotBlank()) {
+                if (program.description.isNotBlank() || program.recognised.isNotEmpty()) {
                     ProgramDescription(
                         program = program,
                         focusMs = null,
@@ -2790,12 +2827,26 @@ fun ProgramCard(
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
             )
+            // The piece playing, here too because the list below can be long.
+            val pieces = remember(program) { DescriptionTimes.parse(program).separators }
+            pieces.getOrNull(pieces.indexAt(focusMs))?.let { piece ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = (if (piece.isGuess) "~ " else "") + piece.playingTitle,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Cyan
+                )
+                if (piece.detail.isNotEmpty()) {
+                    Text(piece.detail, fontSize = 12.sp, color = DimText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
             // Above the description: that can run to dozens of lines, and these should be in reach.
             if (contact != null) {
                 Spacer(Modifier.height(8.dp))
                 ProgramContactRow(contact = contact, subject = program.title)
             }
-            if (showDescription && program.description.isNotBlank()) {
+            if (showDescription && (program.description.isNotBlank() || program.recognised.isNotEmpty())) {
                 Spacer(Modifier.height(8.dp))
                 // The currently-playing program always shows its full description.
                 ProgramDescription(
@@ -2896,6 +2947,9 @@ private fun SeparatorList(
                     )
                     if (item.detail.isNotEmpty()) {
                         Text(item.detail, fontSize = fontSize, lineHeight = lineHeight, color = DimText)
+                    }
+                    item.followedBy.forEach {
+                        Text("utána: $it", fontSize = fontSize, lineHeight = lineHeight, color = color)
                     }
                 }
             }
