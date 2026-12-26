@@ -63,20 +63,29 @@ object RecognisedWorks {
         return now.optJSONObject("programme")?.let { program(it, now.getJSONArray("pieces")) }
     }
 
-    private fun program(json: JSONObject, works: JSONArray) = RecognisedProgram(
-        startMs = time(json, "starts_at")!!,
-        title = json.getString("title"),
-        works = works.objects().filter { it.optString("source") != "schedule" }.mapNotNull { work ->
-            Separator(
-                startMs = time(work, "starts_at") ?: return@mapNotNull null,
-                title = listOf(work.getString("composer"), work.getString("title"))
-                    .filter { it.isNotBlank() }.joinToString(": "),
-                detail = work.getString("performers"),
-                isGuess = work.optString("status") == "uncertain",
-                endMs = time(work, "ends_at")
-            )
-        }.sortedBy { it.startMs }
-    )
+    private fun program(json: JSONObject, works: JSONArray): RecognisedProgram {
+        val separators = mutableListOf<Separator>()
+        for (work in works.objects().filter { it.optString("source") != "schedule" }) {
+            val title = listOf(work.getString("composer"), work.getString("title"))
+                .filter { it.isNotBlank() }.joinToString(": ")
+            val startMs = time(work, "starts_at")
+            val endMs = time(work, "ends_at")
+            if (startMs != null) {
+                separators += Separator(
+                    startMs = startMs,
+                    title = title,
+                    detail = work.getString("performers"),
+                    isGuess = work.optString("status") == "uncertain",
+                    endMs = endMs
+                )
+            } else if (work.optString("status") == "start unknown" && separators.isNotEmpty()) {
+                // Announced together with the work before it, and played in the same stretch of music.
+                val first = separators.removeAt(separators.lastIndex)
+                separators += first.copy(followedBy = first.followedBy + title, endMs = endMs)
+            }
+        }
+        return RecognisedProgram(time(json, "starts_at")!!, json.getString("title"), separators.sortedBy { it.startMs })
+    }
 
     private fun time(json: JSONObject, name: String): Long? =
         if (json.isNull(name)) null

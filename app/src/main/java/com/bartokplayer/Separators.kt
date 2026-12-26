@@ -12,7 +12,8 @@ import java.time.ZoneId
  * the audio ([RecognisedWorks]).
  *
  * [group] is the concert the item belongs to, if any. [isGuess] marks a time that may well be
- * wrong; the UI shows it with a "~". [endMs] is null when the end isn't known.
+ * wrong; the UI shows it with a "~". [endMs] is null when the end isn't known. [followedBy] are the
+ * works played right after it whose own start isn't known, because they were announced together.
  */
 data class Separator(
     val startMs: Long,
@@ -20,8 +21,12 @@ data class Separator(
     val detail: String = "",
     val group: String? = null,
     val isGuess: Boolean = false,
-    val endMs: Long? = null
-)
+    val endMs: Long? = null,
+    val followedBy: List<String> = emptyList()
+) {
+    /** What may be playing: without known starts, any of the works announced together. */
+    val playingTitle: String get() = (listOf(title) + followedBy).joinToString(" · ")
+}
 
 /** Index of the subprogramme playing at [atMs]; -1 before the first one and after a known end. */
 fun List<Separator>.indexAt(atMs: Long): Int =

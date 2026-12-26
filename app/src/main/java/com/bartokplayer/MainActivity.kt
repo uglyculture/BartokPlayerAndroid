@@ -1682,7 +1682,7 @@ private fun SeparatorStepper(
             )
         }
         Text(
-            text = current?.let { (if (it.isGuess) "~ " else "") + it.title }.orEmpty(),
+            text = current?.let { (if (it.isGuess) "~ " else "") + it.playingTitle }.orEmpty(),
             fontSize = 12.sp,
             color = DimText,
             textAlign = TextAlign.Center,
@@ -2832,7 +2832,7 @@ fun ProgramCard(
             pieces.getOrNull(pieces.indexAt(focusMs))?.let { piece ->
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = (if (piece.isGuess) "~ " else "") + piece.title,
+                    text = (if (piece.isGuess) "~ " else "") + piece.playingTitle,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                     color = Cyan
@@ -2947,6 +2947,9 @@ private fun SeparatorList(
                     )
                     if (item.detail.isNotEmpty()) {
                         Text(item.detail, fontSize = fontSize, lineHeight = lineHeight, color = DimText)
+                    }
+                    item.followedBy.forEach {
+                        Text("utána: $it", fontSize = fontSize, lineHeight = lineHeight, color = color)
                     }
                 }
             }

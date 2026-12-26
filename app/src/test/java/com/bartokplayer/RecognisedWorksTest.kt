@@ -25,7 +25,7 @@ class RecognisedWorksTest {
           {"composer": "Robert Schumann", "title": "Karnevál op. 9", "performers": "Olga Kern", "source": "speech",
            "starts_at": "2026-12-21T12:54:15+00:00", "ends_at": null, "status": "uncertain"},
           {"composer": "", "title": "Ráadás", "performers": "", "source": "speech",
-           "starts_at": null, "ends_at": null, "status": "start unknown"}]},
+           "starts_at": null, "ends_at": "2026-12-21T13:58:00+00:00", "status": "start unknown"}]},
         {"id": 2, "starts_at": "2026-12-21T14:00:00+00:00", "ends_at": "2026-12-21T15:00:00+00:00",
          "title": "Később", "episode": "", "description": "", "recognised": false, "works": []}]}"""
 
@@ -50,6 +50,15 @@ class RecognisedWorksTest {
         assertEquals(0, works.indexAt(ms("2026-12-21T12:50:00Z")))
         assertEquals(-1, works.indexAt(ms("2026-12-21T12:54:00Z")))
         assertEquals(1, works.indexAt(ms("2026-12-21T13:50:00Z")))
+    }
+
+    @Test
+    fun `works announced together are kept with the first of them`() {
+        val works = RecognisedWorks.find(kern, RecognisedWorks.parseDay(day))
+        assertEquals(listOf("Ráadás"), works[1].followedBy)
+        assertEquals("Robert Schumann: Karnevál op. 9 · Ráadás", works[1].playingTitle)
+        assertEquals(1, works.indexAt(ms("2026-12-21T13:57:00Z")))
+        assertEquals(-1, works.indexAt(ms("2026-12-21T13:59:00Z")))
     }
 
     @Test
