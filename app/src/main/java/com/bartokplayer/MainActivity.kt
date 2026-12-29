@@ -369,11 +369,13 @@ class MainActivity : ComponentActivity() {
                     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                         var round = 0
                         while (isActive) {
+                            // On air, a new title should appear as soon as the server knows it.
+                            val everySeconds = if (isLive) 5 else 30
                             RecognisedWorks.fetchNow()?.let { recognisedNow = it }
-                            if (round++ % 10 == 0) {
+                            if (round++ % (300 / everySeconds) == 0) {
                                 loadRecognised(if (isLive) System.currentTimeMillis() else playheadMs)
                             }
-                            delay(30_000L)
+                            delay(everySeconds * 1000L)
                         }
                     }
                 }
