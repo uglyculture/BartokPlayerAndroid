@@ -69,6 +69,14 @@ class RecognisedWorksTest {
     }
 
     @Test
+    fun `the news with the same start does not hide a programme`() {
+        val programs = RecognisedWorks.parseDay(day)
+        val news = RecognisedProgram(kern.start.time, "Hírek", emptyList())
+        assertEquals(2, RecognisedWorks.find(kern, listOf(news) + programs).size)
+        assertEquals(0, RecognisedWorks.find(kern.copy(title = "Hírek"), programs + news).size)
+    }
+
+    @Test
     fun `pieces announced on air`() {
         val now = """{"at": "2026-12-25T21:06:00+00:00", "heard_until": "2026-12-25T21:05:00+00:00",
             "programme": {"id": 5, "starts_at": "2026-12-25T21:00:00+00:00", "ends_at": "2026-12-25T22:04:00+00:00",

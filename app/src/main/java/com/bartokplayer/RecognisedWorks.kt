@@ -95,13 +95,14 @@ object RecognisedWorks {
 
     /**
      * The works for [program]. The two schedules can differ in the start time, which gets revised
-     * around the broadcast, so the same title within an hour will do.
+     * around the broadcast, so the same title within an hour will do. The title goes first, because
+     * the news can be listed with the same start as the programme it opens.
      */
     fun find(program: ProgramInfo, recognised: List<RecognisedProgram>): List<Separator> {
-        val match = recognised.firstOrNull { it.startMs == program.start.time }
-            ?: recognised.filter { it.title == program.title }
-                .minByOrNull { abs(it.startMs - program.start.time) }
-                ?.takeIf { abs(it.startMs - program.start.time) < MOVED_MS }
+        val match = recognised.filter { it.title == program.title }
+            .minByOrNull { abs(it.startMs - program.start.time) }
+            ?.takeIf { abs(it.startMs - program.start.time) < MOVED_MS }
+            ?: recognised.firstOrNull { it.startMs == program.start.time }
         return match?.works.orEmpty()
     }
 
