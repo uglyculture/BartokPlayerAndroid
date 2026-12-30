@@ -84,7 +84,8 @@ fun ListedWorks(
         works.forEachIndexed { index, work ->
             // The heading of works announced one by one has no time of its own; its parts have.
             val item = separators.filterIndexed { i, _ -> places[i] == ProgramPosition.Place(index, null) }.firstOrNull()
-            WorkRow(item, "${index + 1}.", playing?.work == index && playing.part == null, nowMs, onTimeTravel, fontSize, lineHeight) { color ->
+            val number = if (work.parts.isEmpty()) "${index + 1}." else ""
+            WorkRow(item, number, playing?.work == index && playing.part == null, nowMs, onTimeTravel, fontSize, lineHeight) { color ->
                 Text(
                     work.fullTitle, fontSize = fontSize, lineHeight = lineHeight, color = color,
                     fontWeight = if (playing?.work == index || work.parts.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal
@@ -108,7 +109,7 @@ fun ListedWorks(
     }
 }
 
-/** A line of the list: the time of [item], or [number] where it isn't known. */
+/** A line of the list: the time of [item], or [number], which may be empty, where it isn't known. */
 @Composable
 private fun WorkRow(
     item: Separator?,
