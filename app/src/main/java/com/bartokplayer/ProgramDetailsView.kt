@@ -48,58 +48,89 @@ fun CreditText(line: CreditLine, fontSize: TextUnit, lineHeight: TextUnit) {
 }
 
 /**
- * The works a description lists, in order. Those in [matched] have a known time and can be tapped; the
- * one playing at [focusMs] is marked.
+ * What the description says about a work besides its title: its parts, or only the [part] that is played,
+ * and the recording.
+ */
+@Composable
+fun WorkDetails(work: ListedWork, part: Int?, fontSize: TextUnit, lineHeight: TextUnit) {
+    val parts = if (part == null) work.parts else emptyList()       // the title already names a single part
+    parts.forEach { DetailText(it.fullTitle + if (it.performers.isEmpty()) "" else " (${it.performers})", fontSize, lineHeight) }
+    if (work.recording.isNotEmpty()) DetailText("Felvétel: ${work.recording}", fontSize, lineHeight)
+}
+
+@Composable
+private fun DetailText(text: String, fontSize: TextUnit, lineHeight: TextUnit) =
+    Text(text, fontSize = fontSize, lineHeight = lineHeight, color = DimText)
+
+/**
+ * The works a description lists, in order, with their parts. Those with an item in [separators] have a
+ * known time and can be tapped; the one playing at [focusMs] is marked. [places] tells which is which.
  */
 @Composable
 fun ListedWorks(
     works: List<ListedWork>,
-    matched: List<Separator?>,
+    separators: List<Separator>,
+    places: List<ProgramPosition.Place?>,
     focusMs: Long?,
     nowMs: Long,
     onTimeTravel: (Long) -> Unit,
     fontSize: TextUnit,
     lineHeight: TextUnit
 ) {
-    val timeFormat = remember { SimpleDateFormat("H:mm", Locale.getDefault()) }
-    val known = matched.filterNotNull()
-    val playing = if (focusMs == null) null else known.getOrNull(known.indexAt(focusMs))
+    val playing = if (focusMs == null) null else places.getOrNull(separators.indexAt(focusMs))
 
     Column(modifier = Modifier.padding(vertical = 6.dp)) {
         works.forEachIndexed { index, work ->
-            val item = matched[index]
-            val aired = item != null && item.startMs <= nowMs
-            val current = item != null && item === playing
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = aired) { item?.let { onTimeTravel(it.startMs) } }
-                    .padding(vertical = 6.dp)
-            ) {
+            val items = separators.filterIndexed { i, _ -> places[i]?.work == index }
+            val item = items.firstOrNull()
+            WorkRow(item, "${index + 1}.", playing?.work == index && playing.part == null, nowMs, onTimeTravel, fontSize, lineHeight) { color ->
                 Text(
-                    text = when {
-                        item == null -> "${index + 1}."
-                        else -> (if (item.isGuess) "~" else "") + timeFormat.format(Date(item.startMs))
-                    },
-                    fontSize = fontSize,
-                    lineHeight = lineHeight,
-                    color = if (aired) Cyan else DimText,
-                    modifier = Modifier.width(44.dp)
+                    work.fullTitle, fontSize = fontSize, lineHeight = lineHeight, color = color,
+                    fontWeight = if (playing?.work == index) FontWeight.SemiBold else FontWeight.Normal
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = (if (current) "▶ " else "") + work.fullTitle,
-                        fontSize = fontSize,
-                        lineHeight = lineHeight,
-                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (current) Cyan else Color.White
-                    )
-                    val performers = item?.detail?.takeIf { it.isNotBlank() } ?: work.performers
-                    if (performers.isNotBlank()) {
-                        Text(performers, fontSize = fontSize, lineHeight = lineHeight, color = DimText)
-                    }
+                val performers = work.performers.ifBlank { if (work.parts.isEmpty()) item?.detail.orEmpty() else "" }
+                if (performers.isNotBlank()) DetailText(performers, fontSize, lineHeight)
+                if (work.recording.isNotEmpty()) DetailText("Felvétel: ${work.recording}", fontSize, lineHeight)
+            }
+            work.parts.forEachIndexed { p, part ->
+                val partItem = separators.filterIndexed { i, _ -> places[i] == ProgramPosition.Place(index, p) }.firstOrNull()
+                WorkRow(partItem, "", playing?.work == index && playing.part == p, nowMs, onTimeTravel, fontSize, lineHeight) { color ->
+                    Text(part.fullTitle, fontSize = fontSize, lineHeight = lineHeight, color = color)
+                    if (part.performers.isNotBlank()) DetailText(part.performers, fontSize, lineHeight)
                 }
             }
         }
+    }
+}
+
+/** A line of the list: the time of [item], or [number] where it isn't known. */
+@Composable
+private fun WorkRow(
+    item: Separator?,
+    number: String,
+    current: Boolean,
+    nowMs: Long,
+    onTimeTravel: (Long) -> Unit,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    content: @Composable (Color) -> Unit
+) {
+    val timeFormat = remember { SimpleDateFormat("H:mm", Locale.getDefault()) }
+    val aired = item != null && item.startMs <= nowMs
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = aired) { item?.let { onTimeTravel(it.startMs) } }
+            .padding(vertical = 4.dp)
+    ) {
+        Text(
+            text = (if (current) "▶" else "") +
+                (item?.let { (if (it.isGuess) "~" else "") + timeFormat.format(Date(it.startMs)) } ?: number),
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            color = if (aired) Cyan else DimText,
+            modifier = Modifier.width(56.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) { content(if (current) Cyan else Color.White) }
     }
 }

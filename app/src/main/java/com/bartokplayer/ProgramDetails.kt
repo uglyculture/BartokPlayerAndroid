@@ -25,9 +25,29 @@ data class CreditLine(val label: String, val role: SearchRole, val names: List<N
     override fun toString() = "$label: " + names.joinToString { if (it.note.isEmpty()) it.name else "${it.name} (${it.note})" }
 }
 
-/** A work that the description lists, whether or not its time is known. */
-data class ListedWork(val composer: String, val title: String, val performers: String) {
-    val fullTitle: String get() = listOf(composer, title).filter { it.isNotBlank() }.joinToString(": ")
+/** A movement, an aria or a song of a [ListedWork]. */
+data class WorkPart(val label: String, val title: String, val performers: String = "") {
+    val fullTitle: String get() = if (label.isEmpty()) title else "${label.trimEnd(')', '.')}) $title"
+}
+
+/**
+ * A work that the description lists, whether or not its time is known, with all that is said about it.
+ * [years] are the composer's; [recording] is where and when it was recorded.
+ */
+data class ListedWork(
+    val composer: String,
+    val title: String,
+    val performers: String,
+    val years: String = "",
+    val parts: List<WorkPart> = emptyList(),
+    val recording: String = "",
+    val isEncore: Boolean = false
+) {
+    val fullTitle: String
+        get() {
+            val name = composer + if (years.isEmpty()) "" else " ($years)"
+            return (if (isEncore) "Ráadás – " else "") + listOf(name, title).filter { it.isNotBlank() }.joinToString(": ")
+        }
 }
 
 /**
@@ -85,9 +105,7 @@ data class ProgramDetails(
                         if (place.isEmpty()) emptyList()
                         else listOf(CreditLine.Name(place, readableDate(d.text("performance_date")))))
                 ),
-                works = json.optJSONArray("listed").objects().map {
-                    ListedWork(it.text("composer"), it.text("title"), it.text("performers"))
-                }.filter { it.fullTitle.isNotEmpty() },
+                works = works(json, d),
                 staff = listOfNotNull(
                     line("Műsorvezető", SearchRole.PRESENTER, staff.names("presenter")),
                     line("Vendég", SearchRole.PRESENTER, staff.names("guest")),
@@ -100,6 +118,47 @@ data class ProgramDetails(
             )
             return details.takeIf { it != ProgramDetails() }
         }
+
+        /**
+         * The server's list has each work in one line. Its parts and recording are in the fields it was
+         * made from, unless the server had to make the list in another way.
+         */
+        private fun works(json: JSONObject, details: JSONObject): List<ListedWork> {
+            val listed = json.optJSONArray("listed").objects().map {
+                ListedWork(it.text("composer"), it.text("title"), it.text("performers"))
+            }.filter { it.fullTitle.isNotEmpty() }
+            val fields = details.optJSONArray("works").objects()
+            return listed.mapIndexed { i, work ->
+                val field = fields.getOrNull(i) ?: return@mapIndexed work
+                val composer = field.optJSONObject("composer")
+                if ((composer?.text("name") ?: field.text("composer")) != work.composer) return@mapIndexed work
+                val parts = field.optJSONArray("sub_works").objects().map {
+                    WorkPart(it.text("label"), it.titled(), it.performers())
+                }.filter { it.title.isNotEmpty() }
+                val title = field.titled()
+                if (title.isEmpty() && parts.isEmpty()) return@mapIndexed work
+                val recording = field.optJSONObject("recording") ?: JSONObject()
+                val years = listOf(composer?.text("birth_year").orEmpty(), composer?.text("death_year").orEmpty())
+                work.copy(
+                    title = title,
+                    performers = if (parts.isEmpty()) work.performers else field.performers(),
+                    years = if (years.all { it.isEmpty() }) "" else years.joinToString("–"),
+                    parts = parts,
+                    recording = listOf(recording.text("venue"), recording.text("city"), readableDate(recording.text("date")))
+                        .filter { it.isNotEmpty() }.joinToString(),
+                    isEncore = field.optBoolean("is_encore")
+                )
+            }
+        }
+
+        private fun JSONObject.titled(): String {
+            val title = text("title")
+            val number = text("catalog_number")
+            return if (foldName(number) in foldName(title)) title else "$title $number".trim()
+        }
+
+        private fun JSONObject.performers(): String =
+            names("performers", "role").joinToString { if (it.note.isEmpty()) it.name else "${it.name} – ${it.note}" }
 
         private fun JSONObject.text(key: String): String =
             when (val value = opt(key)) {
@@ -126,9 +185,9 @@ data class ProgramDetails(
         private fun JSONArray?.objects(): List<JSONObject> =
             if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
-        /** "2026-11-20" as "2026. 11. 20."; also "2026-11" and "2026". */
+        /** "2026-11-20" as "2026. 11. 20."; also "2026-11"; a year alone stays. */
         private fun readableDate(iso: String): String =
-            if (Regex("""\d{4}(-\d{2}){0,2}""").matches(iso)) iso.split("-").joinToString(" ") { "$it." } else iso
+            if (Regex("""\d{4}(-\d{2}){1,2}""").matches(iso)) iso.split("-").joinToString(" ") { "$it." } else iso
     }
 }
 
@@ -138,36 +197,44 @@ fun foldName(text: String): String =
 
 /** Finds where in a programme's list of works we are, as far as that can be told. */
 object ProgramPosition {
+    /** One of the listed works, and one of its parts if only that is played. */
+    data class Place(val work: Int, val part: Int?)
+
     private fun words(text: String): Set<String> =
         foldName(text).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
 
-    // Endings differ between the station's spelling and the recognised one, such as Csajkovszkij, Csajkovszkijtól.
-    private fun sameComposer(work: ListedWork, item: Separator): Boolean {
-        val said = words(item.title)
-        return words(work.composer).any { name -> name.length >= 4 && said.any { it.startsWith(name) } }
-    }
+    /** How many of the [listed] words were [said], with any ending: "Traviata" is in "Traviatából". */
+    private fun shared(listed: Set<String>, said: Set<String>): Int =
+        listed.count { word -> word in said || (word.length >= 4 && said.any { it.startsWith(word) }) }
 
     /**
-     * For each of the [listed] works, the item of [separators] that is this work; null where none is or
-     * where it could be several. Both are in broadcast order, so a later item is a later work.
+     * For each of the [separators], the place in [listed] that it is; null where none is or where it could
+     * be several. Both are in broadcast order. The arias of one entry may be announced one by one.
      */
-    fun match(listed: List<ListedWork>, separators: List<Separator>): List<Separator?> {
-        val found = arrayOfNulls<Separator>(listed.size)
-        var next = 0
-        for (item in separators) {
+    fun places(listed: List<ListedWork>, separators: List<Separator>): List<Place?> {
+        var last = -1
+        return separators.map { item ->
             val said = words(item.title)
-            val scores = (next until listed.size).mapNotNull { i ->
+            val scores = (maxOf(last, 0) until listed.size).mapNotNull { i ->
                 val work = listed[i]
-                val shared = (words(work.title) - words(work.composer)).count { it in said }
-                val fits = if (work.composer.isBlank()) shared >= 2 else sameComposer(work, item)
-                if (fits) i to shared else null
+                val composer = words(work.composer)
+                val score = shared(words(work.title + " " + work.parts.joinToString(" ") { it.title }) - composer, said)
+                val fits = if (work.composer.isBlank()) score >= 2 else shared(composer.filter { it.length >= 4 }.toSet(), said) > 0
+                // The same work again only if its title says so; the composer may have a later one, too.
+                if (fits && (i > last || score > 0)) i to score else null
             }
-            val best = scores.maxOfOrNull { it.second } ?: continue
-            val index = scores.filter { it.second == best }.singleOrNull()?.first ?: continue
-            found[index] = item
-            next = index + 1
+            val best = scores.filter { (_, score) -> score == scores.maxOf { it.second } }.map { it.first }
+            val index = best.singleOrNull() ?: best.filter { it > last }.singleOrNull() ?: return@map null
+            last = index
+            Place(index, part(listed[index], said))
         }
-        return found.toList()
+    }
+
+    private fun part(work: ListedWork, said: Set<String>): Int? {
+        val common = words(work.composer + " " + work.title)
+        val scores = work.parts.map { shared(words(it.title) - common, said) }
+        val best = scores.maxOrNull()?.takeIf { it > 0 } ?: return null
+        return scores.indices.filter { scores[it] == best }.singleOrNull()
     }
 
     /**
@@ -177,9 +244,9 @@ object ProgramPosition {
     fun at(program: ProgramInfo, separators: List<Separator>, atMs: Long): Pair<Int, Int>? {
         val listed = program.details?.works.orEmpty()
         if (listed.size > 1) {
-            val item = separators.getOrNull(separators.indexAt(atMs))?.takeIf { it.followedBy.isEmpty() } ?: return null
-            val index = match(listed, separators).indexOf(item)
-            if (index >= 0) return index + 1 to listed.size
+            val index = separators.indexAt(atMs)
+            if (index < 0 || separators[index].followedBy.isNotEmpty()) return null
+            places(listed, separators)[index]?.let { return it.work + 1 to listed.size }
         }
         val works = program.recognised
         if (!program.recognisedAll || works.size < 2 || works.any { it.followedBy.isNotEmpty() }) return null

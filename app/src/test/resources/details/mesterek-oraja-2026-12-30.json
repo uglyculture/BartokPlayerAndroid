@@ -1,0 +1,181 @@
+{
+ "listed": [
+  {
+   "title": "a) Simon Boccanegra – Amelia áriája I. felv., b) Traviata – Alfréd áriája II. felv.",
+   "composer": "Giuseppe Verdi",
+   "performers": "Kincses Veronika – szoprán, Magyar Állami Operaház Zenekara, Ilosfalvy Róbert – tenor, Bajor Állami Opera Zenekara"
+  },
+  {
+   "title": "Bajazzók – a) Nedda áriája (Madárdal) I. felv., b) Canio áriája I. felv.",
+   "composer": "Ruggero Leoncavallo",
+   "performers": "Angol Nemzeti Filharmonikus Zenekar, Mirella Freni – szoprán, Luciano Pavarotti"
+  },
+  {
+   "title": "Ruszalka – Ruszalka áriája (Dal a Holdhoz) I. felv.",
+   "composer": "Antonín Dvořák",
+   "performers": "Pilar Lorengar – szoprán, Római Szent Cecília Akadémia Zenekara"
+  },
+  {
+   "title": "Sámson és Delila – Bacchanália III. felv.",
+   "composer": "Camille Saint-Saëns",
+   "performers": "Müncheni Rádió Zenekara"
+  },
+  {
+   "title": "Róma fenyői – a) A Villa Borghese fenyői, b) Fenyők a katakombák mellett, c) A Gianicolo fenyői, d) Fenyők a Via Appián",
+   "composer": "Ottorino Respighi",
+   "performers": "Magyar Állami Hangversenyzenekar"
+  }
+ ],
+ "details": {
+  "staff": {
+   "presenter": "Bolla Milán"
+  },
+  "works": [
+   {
+    "number": "1",
+    "composer": {
+     "name": "Giuseppe Verdi"
+    },
+    "is_encore": false,
+    "sub_works": [
+     {
+      "label": "a",
+      "title": "Simon Boccanegra – Amelia áriája I. felv.",
+      "performers": [
+       {
+        "name": "Kincses Veronika",
+        "role": "szoprán"
+       },
+       {
+        "name": "Magyar Állami Operaház Zenekara"
+       }
+      ]
+     },
+     {
+      "label": "b",
+      "title": "Traviata – Alfréd áriája II. felv.",
+      "performers": [
+       {
+        "name": "Ilosfalvy Róbert",
+        "role": "tenor"
+       },
+       {
+        "name": "Bajor Állami Opera Zenekara"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "title": "Bajazzók",
+    "number": "2",
+    "composer": {
+     "name": "Ruggero Leoncavallo"
+    },
+    "is_encore": false,
+    "recording": {
+     "city": "London",
+     "date": "1977",
+     "venue": "Kingsway Hall"
+    },
+    "sub_works": [
+     {
+      "label": "a",
+      "title": "Nedda áriája (Madárdal) I. felv.",
+      "performers": [
+       {
+        "name": "Mirella Freni",
+        "role": "szoprán"
+       }
+      ]
+     },
+     {
+      "label": "b",
+      "title": "Canio áriája I. felv.",
+      "performers": [
+       {
+        "name": "Luciano Pavarotti"
+       }
+      ]
+     }
+    ],
+    "performers": [
+     {
+      "name": "Angol Nemzeti Filharmonikus Zenekar"
+     }
+    ]
+   },
+   {
+    "title": "Ruszalka – Ruszalka áriája (Dal a Holdhoz) I. felv.",
+    "number": "3",
+    "composer": {
+     "name": "Antonín Dvořák"
+    },
+    "is_encore": false,
+    "performers": [
+     {
+      "name": "Pilar Lorengar",
+      "role": "szoprán"
+     },
+     {
+      "name": "Római Szent Cecília Akadémia Zenekara"
+     }
+    ]
+   },
+   {
+    "title": "Sámson és Delila – Bacchanália III. felv.",
+    "number": "4",
+    "composer": {
+     "name": "Camille Saint-Saëns"
+    },
+    "is_encore": false,
+    "performers": [
+     {
+      "name": "Müncheni Rádió Zenekara"
+     }
+    ]
+   },
+   {
+    "title": "Róma fenyői",
+    "number": "5",
+    "composer": {
+     "name": "Ottorino Respighi"
+    },
+    "is_encore": false,
+    "recording": {
+     "date": "1978-02-08",
+     "venue": "Zeneakadémia, Nagyterem"
+    },
+    "sub_works": [
+     {
+      "label": "a",
+      "title": "A Villa Borghese fenyői"
+     },
+     {
+      "label": "b",
+      "title": "Fenyők a katakombák mellett"
+     },
+     {
+      "label": "c",
+      "title": "A Gianicolo fenyői"
+     },
+     {
+      "label": "d",
+      "title": "Fenyők a Via Appián"
+     }
+    ],
+    "performers": [
+     {
+      "name": "Magyar Állami Hangversenyzenekar"
+     }
+    ]
+   }
+  ],
+  "performance_personnel": {
+   "conductor": "Giuseppe Patanè"
+  }
+ },
+ "show_title": "Mesterek órája",
+ "program_type": "recurring",
+ "episode_title": "Giuseppe Patanè vezényel (1932. január 1. – 1989. május 30.)"
+}

@@ -2891,6 +2891,11 @@ fun ProgramCard(
                 if (piece.detail.isNotEmpty()) {
                     Text(piece.detail, fontSize = 12.sp, color = DimText, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+                // The presenter gives only the title; the description also has the movements and the recording.
+                val listed = program.details?.works.orEmpty()
+                ProgramPosition.places(listed, pieces)[pieces.indexOf(piece)]?.let {
+                    WorkDetails(listed[it.work], it.part, 12.sp, 16.sp)
+                }
             }
             // Above the description: that can run to dozens of lines, and these should be in reach.
             if (contact != null) {
@@ -2954,21 +2959,22 @@ private fun ProgramDescription(
     }
 
     var showOriginal by remember(program.start) { mutableStateOf(false) }
-    val matched = remember(program) { ProgramPosition.match(details.works, parsed.separators) }
+    val places = remember(program) { ProgramPosition.places(details.works, parsed.separators) }
     // One list, if every item with a time is one of the listed works. Otherwise the items with times
     // come first, and the listed works after them if some may be missing there.
-    val oneList = details.works.isNotEmpty() && parsed.separators.all { item -> matched.any { it === item } }
+    val oneList = details.works.isNotEmpty() && places.none { it == null } &&
+        parsed.separators.all { it.followedBy.isEmpty() }
     Column {
         Prose(details.subtitle)
         details.performance.forEach { CreditText(it, fontSize, lineHeight) }
         if (!oneList && parsed.separators.isNotEmpty()) {
-            SeparatorList(parsed.separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
+            SeparatorList(parsed.separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight, details.works, places)
         }
         if (oneList || details.works.size > parsed.separators.sumOf { 1 + it.followedBy.size }) {
             if (!oneList && parsed.separators.isNotEmpty()) {
                 Text("A meghirdetett művek:", fontSize = fontSize, color = DimText)
             }
-            ListedWorks(details.works, matched, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
+            ListedWorks(details.works, parsed.separators, places, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
         }
         details.staff.forEach { CreditText(it, fontSize, lineHeight) }
         details.notes.forEach { Prose(it) }
@@ -2996,7 +3002,9 @@ private fun SeparatorList(
     nowMs: Long,
     onTimeTravel: (Long) -> Unit,
     fontSize: TextUnit,
-    lineHeight: TextUnit
+    lineHeight: TextUnit,
+    listed: List<ListedWork> = emptyList(),
+    places: List<ProgramPosition.Place?> = emptyList()
 ) {
     val timeFormat = remember { SimpleDateFormat("H:mm", Locale.getDefault()) }
     val current = if (focusMs == null) -1 else separators.indexAt(focusMs)
@@ -3034,6 +3042,7 @@ private fun SeparatorList(
                     if (item.detail.isNotEmpty()) {
                         Text(item.detail, fontSize = fontSize, lineHeight = lineHeight, color = DimText)
                     }
+                    places.getOrNull(index)?.let { WorkDetails(listed[it.work], it.part, fontSize, lineHeight) }
                     item.followedBy.forEach {
                         Text("utána: $it", fontSize = fontSize, lineHeight = lineHeight, color = color)
                     }
