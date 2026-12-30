@@ -64,8 +64,11 @@ object RecognisedWorks {
     suspend fun fetchDay(day: String): List<RecognisedProgram>? =
         get("/programmes?date=$day")?.let(::parseDay)
 
-    /** The programme on air with the pieces announced so far; null when unknown. */
-    suspend fun fetchNow(): RecognisedProgram? = get("/now")?.let(::parseNow)
+    /**
+     * The programme on air with the pieces announced so far; null when unknown. The server hurries, at a cost,
+     * only for those who are [listeningLive].
+     */
+    suspend fun fetchNow(listeningLive: Boolean): RecognisedProgram? = get("/now?live=$listeningLive")?.let(::parseNow)
 
     /** Works and programmes that match [query], in any role or only in [role]; null when the server can't be reached. */
     suspend fun search(query: String, role: SearchRole?): SearchResult? =

@@ -371,7 +371,7 @@ class MainActivity : ComponentActivity() {
                         while (isActive) {
                             // On air, a new title should appear as soon as the server knows it.
                             val everySeconds = if (isLive) 5 else 30
-                            RecognisedWorks.fetchNow()?.let { recognisedNow = it }
+                            RecognisedWorks.fetchNow(listeningLive = isLive && isPlaying)?.let { recognisedNow = it }
                             if (round++ % (300 / everySeconds) == 0) {
                                 loadRecognised(if (isLive) System.currentTimeMillis() else playheadMs)
                             }
