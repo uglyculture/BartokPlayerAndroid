@@ -18,7 +18,11 @@ data class ProgramInfo(
     val end: Date,
     val description: String,
     /** Works found in the audio by the server, if any. See [RecognisedWorks]. */
-    val recognised: List<Separator> = emptyList()
+    val recognised: List<Separator> = emptyList(),
+    /** Whether [recognised] is the whole programme, and not only what was announced so far. */
+    val recognisedAll: Boolean = false,
+    /** Title and description split into fields by the server, if it has them. */
+    val details: ProgramDetails? = null
 )
 
 /**

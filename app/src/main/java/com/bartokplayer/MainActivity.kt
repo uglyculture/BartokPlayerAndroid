@@ -123,6 +123,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -352,15 +353,14 @@ class MainActivity : ComponentActivity() {
                 val recognisedDays = remember { mutableStateMapOf<String, List<RecognisedProgram>>() }
                 var recognisedNow by remember { mutableStateOf<RecognisedProgram?>(null) }
                 suspend fun loadRecognised(ms: Long) {
-                    if (!RecognisedWorks.isEnabled || ms > System.currentTimeMillis()) return
+                    if (!RecognisedWorks.isEnabled) return
                     val key = dayKey(ms)
                     RecognisedWorks.fetchDay(key)?.let { recognisedDays[key] = it }
                 }
                 fun withRecognised(program: ProgramInfo): ProgramInfo {
-                    val days = recognisedDays[dayKey(program.start.time)].orEmpty()
-                    val works = RecognisedWorks.find(program, days)
-                        .ifEmpty { RecognisedWorks.find(program, listOfNotNull(recognisedNow)) }
-                    return if (works.isEmpty()) program else program.copy(recognised = works)
+                    if (!RecognisedWorks.isEnabled) return program
+                    val day = recognisedDays[dayKey(program.start.time)].orEmpty()
+                    return RecognisedWorks.complete(program, day, recognisedNow)
                 }
                 // Only while the app is on screen; the playing day is re-read now and then because
                 // a programme's full list appears a few minutes after it ends.
@@ -424,6 +424,9 @@ class MainActivity : ComponentActivity() {
                     programsForDay(dayMsFor(listDayOffset + 1))
                     programsForDay(dayMsFor(listDayOffset - 1))
                     loadRecognised(dayMsFor(listDayOffset))
+                    for (off in listOf(listDayOffset + 1, listDayOffset - 1)) {
+                        if (dayKey(dayMsFor(off)) !in recognisedDays) loadRecognised(dayMsFor(off))
+                    }
                 }
                 val getDayPrograms: (Int) -> List<ProgramInfo> = { off ->
                     scheduleCache[dayKey(dayMsFor(off))].orEmpty().map(::withRecognised)
@@ -1020,12 +1023,12 @@ class MainActivity : ComponentActivity() {
 
 // --- Theme ---
 
-private val Cyan = Color(0xFF00BCD4)
-private val DarkBackground = Color(0xFF121212)
-private val CardBackground = Color(0xFF1E1E1E)
-private val DimText = Color(0xFF888888)
+internal val Cyan = Color(0xFF00BCD4)
+internal val DarkBackground = Color(0xFF121212)
+internal val CardBackground = Color(0xFF1E1E1E)
+internal val DimText = Color(0xFF888888)
 private val GreenAccent = Color(0xFF4CAF50)
-private val YellowAccent = Color(0xFFFFCA28)
+internal val YellowAccent = Color(0xFFFFCA28)
 private val WarningOrange = Color(0xFFFFA726)
 
 private val DarkColorScheme = darkColorScheme(
@@ -1095,6 +1098,15 @@ fun BartokPlayerScreen(
 ) {
     var showSettings by remember { mutableStateOf(false) }
     var showFavorites by remember { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    // What the search page looks for; a tap on a name anywhere fills it in.
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchRole by rememberSaveable { mutableStateOf<SearchRole?>(null) }
+    val searchName: (SearchRole, String) -> Unit = { role, name ->
+        searchQuery = name
+        searchRole = role
+        showSearch = true
+    }
 
     // The program the top card shows: when time-shifted, the one at the playhead; live → the
     // schedule's current program.
@@ -1155,6 +1167,7 @@ fun BartokPlayerScreen(
         ) {
           // Content area above the fixed playback bar (weight fills the remaining height).
           Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+           CompositionLocalProvider(LocalNameSearch provides searchName) {
             // Resume-last-archive offer (#3): shown only when idle (not already playing live) and
             // a saved archive point exists. Rides just above the card, outside the blackout.
             val resume = resumeArchive?.takeIf { isLive && !playingActive }
@@ -1203,6 +1216,7 @@ fun BartokPlayerScreen(
                     }
                 }
             )
+           }
           }  // end content area
 
             // Fixed bottom bar: utilities + scrubber + transport, over a faint logo watermark.
@@ -1222,6 +1236,7 @@ fun BartokPlayerScreen(
                 onTimeTravel = onTimeTravel,
                 onGoLive = onGoLive,
                 favoritesEmpty = favorites.isEmpty(),
+                onOpenSearch = { showSearch = true }.takeIf { RecognisedWorks.isEnabled },
                 onOpenFavorites = { showFavorites = true },
                 onOpenSettings = { showSettings = true },
                 btConnected = btConnected,
@@ -1249,6 +1264,22 @@ fun BartokPlayerScreen(
                 onRestore = onRestoreFavorite,
                 onShare = onShareFavorite,
                 onDismiss = { showFavorites = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showSearch,
+            enter = slideInVertically { it / 8 } + fadeIn(),
+            exit = slideOutVertically { it / 8 } + fadeOut()
+        ) {
+            SearchScreen(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                role = searchRole,
+                onRoleChange = { searchRole = it },
+                nowMs = nowMs,
+                onPlay = { ms -> showSearch = false; onTimeTravel(ms) },
+                onDismiss = { showSearch = false }
             )
         }
     }
@@ -1324,6 +1355,7 @@ fun PlaybackBar(
     onTimeTravel: (Long) -> Unit,
     onGoLive: () -> Unit,
     favoritesEmpty: Boolean,
+    onOpenSearch: (() -> Unit)?,
     onOpenFavorites: () -> Unit,
     onOpenSettings: () -> Unit,
     btConnected: Boolean,
@@ -1361,6 +1393,16 @@ fun PlaybackBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (onOpenSearch != null) {
+                    IconButton(onClick = onOpenSearch, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Keresés az archívumban",
+                            tint = Cyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
                 IconButton(onClick = onOpenFavorites, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Star,
@@ -2024,9 +2066,10 @@ private fun ScheduleRow(
                 )
                 // Collapsed preview (optional, capped). The full text shows in the expanded
                 // section below.
-                if (showDescriptions && !expanded && program.description.isNotBlank()) {
+                val preview = program.details?.summary?.takeIf { it.isNotEmpty() } ?: program.description
+                if (showDescriptions && !expanded && preview.isNotBlank()) {
                     Text(
-                        text = program.description,
+                        text = preview,
                         fontSize = 11.sp,
                         color = if (isFuture) Color(0xFF555555) else DimText,
                         lineHeight = 14.sp,
@@ -2043,7 +2086,7 @@ private fun ScheduleRow(
                     .fillMaxWidth()
                     .padding(start = 68.dp, end = 16.dp, bottom = 8.dp)
             ) {
-                if (program.description.isNotBlank() || program.recognised.isNotEmpty()) {
+                if (program.description.isNotBlank() || program.recognised.isNotEmpty() || program.details != null) {
                     ProgramDescription(
                         program = program,
                         focusMs = null,
@@ -2823,16 +2866,22 @@ fun ProgramCard(
                 }
             }
             Spacer(Modifier.height(4.dp))
+            // "Mesterek órája - Giuseppe Patanè vezényel" reads better as a series and an episode.
+            val series = program.details?.takeIf { it.showTitle.isNotEmpty() && it.episodeTitle.isNotEmpty() }
             Text(
-                text = program.title,
+                text = series?.showTitle ?: program.title,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
             )
+            if (series != null) Text(series.episodeTitle, fontSize = 15.sp, color = Color.White)
             // The piece playing, here too because the list below can be long.
             val pieces = remember(program) { DescriptionTimes.parse(program).separators }
             pieces.getOrNull(pieces.indexAt(focusMs))?.let { piece ->
                 Spacer(Modifier.height(6.dp))
+                ProgramPosition.at(program, pieces, focusMs)?.let { (number, count) ->
+                    Text("Mű: $number / $count", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = YellowAccent)
+                }
                 Text(
                     text = (if (piece.isGuess) "~ " else "") + piece.playingTitle,
                     fontSize = 15.sp,
@@ -2848,7 +2897,7 @@ fun ProgramCard(
                 Spacer(Modifier.height(8.dp))
                 ProgramContactRow(contact = contact, subject = program.title)
             }
-            if (showDescription && (program.description.isNotBlank() || program.recognised.isNotEmpty())) {
+            if (showDescription && (program.description.isNotBlank() || program.recognised.isNotEmpty() || program.details != null)) {
                 Spacer(Modifier.height(8.dp))
                 // The currently-playing program always shows its full description.
                 ProgramDescription(
@@ -2892,12 +2941,47 @@ private fun ProgramDescription(
         )
     }
 
+    val details = program.details
+    if (details == null) {
+        Column {
+            Prose(parsed.intro)
+            if (parsed.separators.isNotEmpty()) {
+                SeparatorList(parsed.separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
+            }
+            Prose(parsed.outro)
+        }
+        return
+    }
+
+    var showOriginal by remember(program.start) { mutableStateOf(false) }
+    val matched = remember(program) { ProgramPosition.match(details.works, parsed.separators) }
+    // One list, if every item with a time is one of the listed works. Otherwise the items with times
+    // come first, and the listed works after them if some may be missing there.
+    val oneList = details.works.isNotEmpty() && parsed.separators.all { item -> matched.any { it === item } }
     Column {
-        Prose(parsed.intro)
-        if (parsed.separators.isNotEmpty()) {
+        Prose(details.subtitle)
+        details.performance.forEach { CreditText(it, fontSize, lineHeight) }
+        if (!oneList && parsed.separators.isNotEmpty()) {
             SeparatorList(parsed.separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
         }
-        Prose(parsed.outro)
+        if (oneList || details.works.size > parsed.separators.sumOf { 1 + it.followedBy.size }) {
+            if (!oneList && parsed.separators.isNotEmpty()) {
+                Text("A meghirdetett művek:", fontSize = fontSize, color = DimText)
+            }
+            ListedWorks(details.works, matched, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
+        }
+        details.staff.forEach { CreditText(it, fontSize, lineHeight) }
+        details.notes.forEach { Prose(it) }
+        if (program.description.isNotBlank()) {
+            // The fields come from a language model, so the station's own words stay in reach.
+            Text(
+                text = if (showOriginal) "Eredeti leírás elrejtése" else "Eredeti leírás",
+                fontSize = 11.sp,
+                color = Cyan,
+                modifier = Modifier.clickable { showOriginal = !showOriginal }.padding(vertical = 6.dp)
+            )
+            if (showOriginal) Prose(program.description)
+        }
     }
 }
 
