@@ -19,6 +19,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
@@ -63,7 +64,7 @@ private fun DetailText(text: String, fontSize: TextUnit, lineHeight: TextUnit) =
     Text(text, fontSize = fontSize, lineHeight = lineHeight, color = DimText)
 
 /**
- * The works a description lists, in order, with their parts. Those with an item in [separators] have a
+ * The works a description lists, in order, each with its parts indented below it. Those with an item in [separators] have a
  * known time and can be tapped; the one playing at [focusMs] is marked. [places] tells which is which.
  */
 @Composable
@@ -81,12 +82,12 @@ fun ListedWorks(
 
     Column(modifier = Modifier.padding(vertical = 6.dp)) {
         works.forEachIndexed { index, work ->
-            val items = separators.filterIndexed { i, _ -> places[i]?.work == index }
-            val item = items.firstOrNull()
+            // The heading of works announced one by one has no time of its own; its parts have.
+            val item = separators.filterIndexed { i, _ -> places[i] == ProgramPosition.Place(index, null) }.firstOrNull()
             WorkRow(item, "${index + 1}.", playing?.work == index && playing.part == null, nowMs, onTimeTravel, fontSize, lineHeight) { color ->
                 Text(
                     work.fullTitle, fontSize = fontSize, lineHeight = lineHeight, color = color,
-                    fontWeight = if (playing?.work == index) FontWeight.SemiBold else FontWeight.Normal
+                    fontWeight = if (playing?.work == index || work.parts.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal
                 )
                 val performers = work.performers.ifBlank { if (work.parts.isEmpty()) item?.detail.orEmpty() else "" }
                 if (performers.isNotBlank()) DetailText(performers, fontSize, lineHeight)
@@ -94,8 +95,12 @@ fun ListedWorks(
             }
             work.parts.forEachIndexed { p, part ->
                 val partItem = separators.filterIndexed { i, _ -> places[i] == ProgramPosition.Place(index, p) }.firstOrNull()
-                WorkRow(partItem, "", playing?.work == index && playing.part == p, nowMs, onTimeTravel, fontSize, lineHeight) { color ->
-                    Text(part.fullTitle, fontSize = fontSize, lineHeight = lineHeight, color = color)
+                val current = playing?.work == index && playing.part == p
+                WorkRow(partItem, "", current, nowMs, onTimeTravel, fontSize, lineHeight, indent = 14.dp) { color ->
+                    Text(
+                        part.fullTitle, fontSize = fontSize, lineHeight = lineHeight, color = color,
+                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal
+                    )
                     if (part.performers.isNotBlank()) DetailText(part.performers, fontSize, lineHeight)
                 }
             }
@@ -113,6 +118,7 @@ private fun WorkRow(
     onTimeTravel: (Long) -> Unit,
     fontSize: TextUnit,
     lineHeight: TextUnit,
+    indent: Dp = 0.dp,
     content: @Composable (Color) -> Unit
 ) {
     val timeFormat = remember { SimpleDateFormat("H:mm", Locale.getDefault()) }
@@ -131,6 +137,6 @@ private fun WorkRow(
             color = if (aired) Cyan else DimText,
             modifier = Modifier.width(56.dp)
         )
-        Column(modifier = Modifier.weight(1f)) { content(if (current) Cyan else Color.White) }
+        Column(modifier = Modifier.weight(1f).padding(start = indent)) { content(if (current) Cyan else Color.White) }
     }
 }

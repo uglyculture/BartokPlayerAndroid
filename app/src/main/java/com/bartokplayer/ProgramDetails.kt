@@ -148,7 +148,23 @@ data class ProgramDetails(
                         .filter { it.isNotEmpty() }.joinToString(),
                     isEncore = field.optBoolean("is_encore")
                 )
-            }
+            }.map(::withParts)
+        }
+
+        private val PART = Regex("""(?:^|,\s+|\s+[–-]\s+|:\s+)([a-z])\)\s+""")
+
+        /** "Három motetta – a) Ave Maria, b) Locus iste" with its parts apart, if that wasn't done yet. */
+        private fun withParts(work: ListedWork): ListedWork {
+            val marks = PART.findAll(work.title).toList()
+            val inOrder = marks.withIndex().all { (i, mark) -> mark.groupValues[1] == ('a' + i).toString() }
+            if (work.parts.isNotEmpty() || marks.size < 2 || !inOrder) return work
+            return work.copy(
+                title = work.title.substring(0, marks[0].range.first).trim(),
+                parts = marks.mapIndexed { i, mark ->
+                    val end = marks.getOrNull(i + 1)?.range?.first ?: work.title.length
+                    WorkPart(mark.groupValues[1], work.title.substring(mark.range.last + 1, end).trim())
+                }
+            )
         }
 
         private fun JSONObject.titled(): String {

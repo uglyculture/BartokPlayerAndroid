@@ -109,4 +109,19 @@ class ProgramDetailsTest {
                                   {"composer": {"name": "Händel"}, "title": "Largo"}]}}"""))!!.works
         assertEquals(listOf("Ráadás – Arvo Pärt (1935–): Magnificat", "Bach: Air"), works.map { it.fullTitle })
     }
+
+    @Test
+    fun `parts left in one line are taken apart`() {
+        fun work(title: String) = ProgramDetails.parse(JSONObject().put("listed", org.json.JSONArray().put(
+            JSONObject().put("composer", "Anton Bruckner").put("title", title).put("performers", "X"))))!!.works.single()
+
+        val motets = work("Három motetta – a) Ave Maria, b) Christus factus est, c) Locus iste")
+        assertEquals("Anton Bruckner: Három motetta", motets.fullTitle)
+        assertEquals(listOf("a) Ave Maria", "b) Christus factus est", "c) Locus iste"), motets.parts.map { it.fullTitle })
+        val untitled = work("a) G-dúr szonáta – Allegro, b) C-dúr szonáta – Adagio")
+        assertEquals("Anton Bruckner", untitled.fullTitle)
+        assertEquals("a) G-dúr szonáta – Allegro", untitled.parts[0].fullTitle)
+        assertEquals(emptyList<WorkPart>(), work("Szvit – a) Induló").parts)
+        assertEquals("X", motets.performers)
+    }
 }
