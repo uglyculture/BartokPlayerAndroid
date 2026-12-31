@@ -8,13 +8,45 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.text.Normalizer
 import java.time.OffsetDateTime
 import java.util.Locale
 import kotlin.math.abs
 
-/** The works the server found in one programme, or announced so far if it is still on air. */
-data class RecognisedProgram(val startMs: Long, val title: String, val works: List<Separator>)
+/**
+ * What the server knows about one programme: the works found in it, or announced so far if it isn't
+ * [finished], and its description as fields.
+ */
+data class RecognisedProgram(
+    val startMs: Long,
+    val title: String,
+    val works: List<Separator>,
+    val finished: Boolean = false,
+    val details: ProgramDetails? = null
+)
+
+/** Something found by a search. [playMs] is where it starts, or where its programme does. */
+data class SearchHit(
+    val title: String,
+    val detail: String,
+    /** The programme a work was played in; empty for a programme. */
+    val programTitle: String,
+    val programStartMs: Long,
+    val programEndMs: Long,
+    val playMs: Long,
+    /** Whether the work's own start is known. */
+    val exact: Boolean,
+    /** The names that matched when searching in one role. */
+    val matched: List<String>
+)
+
+/** A person or place that matches the search, and in how many programmes it occurs. */
+data class FoundName(val name: String, val role: SearchRole, val programs: Int)
+
+data class SearchResult(val names: List<FoundName>, val works: List<SearchHit>, val programs: List<SearchHit>) {
+    val isEmpty: Boolean get() = names.isEmpty() && works.isEmpty() && programs.isEmpty()
+}
 
 /**
  * Works and their start times from the speech-recognition server (BartokAI, folder "server").
@@ -28,12 +60,19 @@ object RecognisedWorks {
     private const val SAME_ITEM_MS = 5 * 60_000L
     private const val MOVED_MS = 60 * 60_000L
 
-    /** Finished programmes of a Budapest day ("yyyy-MM-dd"); null when the server can't be reached. */
+    /** Programmes of a Budapest day ("yyyy-MM-dd"); null when the server can't be reached. */
     suspend fun fetchDay(day: String): List<RecognisedProgram>? =
         get("/programmes?date=$day")?.let(::parseDay)
 
-    /** The programme on air with the pieces announced so far; null when unknown. */
-    suspend fun fetchNow(): RecognisedProgram? = get("/now")?.let(::parseNow)
+    /**
+     * The programme on air with the pieces announced so far; null when unknown. The server hurries, at a cost,
+     * only for those who are [listeningLive].
+     */
+    suspend fun fetchNow(listeningLive: Boolean): RecognisedProgram? = get("/now?live=$listeningLive")?.let(::parseNow)
+
+    /** Works and programmes that match [query], in any role or only in [role]; null when the server can't be reached. */
+    suspend fun search(query: String, role: SearchRole?): SearchResult? =
+        get("/search?q=" + URLEncoder.encode(query, "UTF-8") + (role?.let { "&role=${it.key}" } ?: ""))?.let(::parseSearch)
 
     private suspend fun get(path: String): String? = withContext(Dispatchers.IO) {
         try {
@@ -55,7 +94,6 @@ object RecognisedWorks {
 
     fun parseDay(json: String): List<RecognisedProgram> =
         JSONObject(json).getJSONArray("programmes").objects()
-            .filter { it.getBoolean("recognised") }
             .map { program(it, it.getJSONArray("works")) }
 
     fun parseNow(json: String): RecognisedProgram? {
@@ -84,8 +122,43 @@ object RecognisedWorks {
                 separators += first.copy(followedBy = first.followedBy + title, endMs = endMs)
             }
         }
-        return RecognisedProgram(time(json, "starts_at")!!, json.getString("title"), separators.sortedBy { it.startMs })
+        return RecognisedProgram(
+            time(json, "starts_at")!!, json.getString("title"), separators.sortedBy { it.startMs },
+            finished = json.optBoolean("recognised"),
+            details = json.optJSONObject("details")?.let(ProgramDetails::parse)
+        )
     }
+
+    fun parseSearch(json: String): SearchResult {
+        val found = JSONObject(json)
+        return SearchResult(
+            names = found.optJSONArray("names")?.objects().orEmpty().mapNotNull { n ->
+                SearchRole.of(n.getString("role"))?.let { FoundName(n.getString("name"), it, n.getInt("programmes")) }
+            },
+            works = found.getJSONArray("works").objects().map { w ->
+                val programStart = time(w, "programme_starts_at")!!
+                val start = time(w, "starts_at")
+                SearchHit(
+                    title = listOf(w.getString("composer"), w.getString("title")).filter { it.isNotBlank() }.joinToString(": "),
+                    detail = w.getString("performers"),
+                    programTitle = w.getString("programme_title"),
+                    programStartMs = programStart,
+                    programEndMs = time(w, "programme_ends_at")!!,
+                    playMs = start ?: programStart,
+                    exact = start != null,
+                    matched = matched(w)
+                )
+            },
+            programs = found.getJSONArray("programmes").objects().map { p ->
+                val start = time(p, "starts_at")!!
+                SearchHit(p.getString("title"), p.getString("description"), "", start, time(p, "ends_at")!!, start,
+                    exact = false, matched = matched(p))
+            }
+        )
+    }
+
+    private fun matched(json: JSONObject): List<String> =
+        json.optJSONArray("matched")?.let { names -> (0 until names.length()).map { names.getString(it) } }.orEmpty()
 
     private fun time(json: JSONObject, name: String): Long? =
         if (json.isNull(name)) null
@@ -94,16 +167,25 @@ object RecognisedWorks {
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 
     /**
-     * The works for [program]. The two schedules can differ in the start time, which gets revised
+     * What the server has for [program]. The two schedules can differ in the start time, which gets revised
      * around the broadcast, so the same title within an hour will do. The title goes first, because
      * the news can be listed with the same start as the programme it opens.
      */
-    fun find(program: ProgramInfo, recognised: List<RecognisedProgram>): List<Separator> {
-        val match = recognised.filter { it.title == program.title }
+    fun find(program: ProgramInfo, recognised: List<RecognisedProgram>): RecognisedProgram? =
+        recognised.filter { it.title == program.title }
             .minByOrNull { abs(it.startMs - program.start.time) }
             ?.takeIf { abs(it.startMs - program.start.time) < MOVED_MS }
             ?: recognised.firstOrNull { it.startMs == program.start.time }
-        return match?.works.orEmpty()
+
+    /** [program] with what the server has in its [day], or only in what is on air [now]. */
+    fun complete(program: ProgramInfo, day: List<RecognisedProgram>, now: RecognisedProgram?): ProgramInfo {
+        val listed = find(program, day)
+        val withWorks = listed?.takeIf { it.works.isNotEmpty() } ?: find(program, listOfNotNull(now))
+        return program.copy(
+            recognised = withWorks?.works.orEmpty(),
+            recognisedAll = withWorks?.finished == true,
+            details = listed?.details
+        )
     }
 
     /** [recognised] works plus the [published] items that aren't among them, such as the news. */

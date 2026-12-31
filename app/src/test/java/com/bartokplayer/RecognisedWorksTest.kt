@@ -10,6 +10,9 @@ import java.util.Date
 class RecognisedWorksTest {
     private fun ms(utc: String) = Instant.parse(utc).toEpochMilli()
 
+    private fun worksOf(program: ProgramInfo, programs: List<RecognisedProgram>) =
+        RecognisedWorks.find(program, programs)?.works.orEmpty()
+
     private val kern = ProgramInfo(
         "Olga Kern (zongora) hangversenye",
         Date(ms("2026-12-21T12:43:59Z")), Date(ms("2026-12-21T13:59:59Z")),
@@ -31,7 +34,7 @@ class RecognisedWorksTest {
 
     @Test
     fun `works of a finished programme become separators`() {
-        val works = RecognisedWorks.find(kern, RecognisedWorks.parseDay(day))
+        val works = worksOf(kern, RecognisedWorks.parseDay(day))
         assertEquals(listOf("Ludwig van Beethoven: Variációk", "Robert Schumann: Karnevál op. 9"), works.map { it.title })
         assertEquals(ms("2026-12-21T12:44:20.100Z"), works[0].startMs)
         assertEquals(listOf(false, true), works.map { it.isGuess })
@@ -46,7 +49,7 @@ class RecognisedWorksTest {
 
     @Test
     fun `nothing is playing between a known end and the next start`() {
-        val works = RecognisedWorks.find(kern, RecognisedWorks.parseDay(day))
+        val works = worksOf(kern, RecognisedWorks.parseDay(day))
         assertEquals(0, works.indexAt(ms("2026-12-21T12:50:00Z")))
         assertEquals(-1, works.indexAt(ms("2026-12-21T12:54:00Z")))
         assertEquals(1, works.indexAt(ms("2026-12-21T13:50:00Z")))
@@ -54,7 +57,7 @@ class RecognisedWorksTest {
 
     @Test
     fun `works announced together are kept with the first of them`() {
-        val works = RecognisedWorks.find(kern, RecognisedWorks.parseDay(day))
+        val works = worksOf(kern, RecognisedWorks.parseDay(day))
         assertEquals(listOf("Ráadás"), works[1].followedBy)
         assertEquals("Robert Schumann: Karnevál op. 9 · Ráadás", works[1].playingTitle)
         assertEquals(1, works.indexAt(ms("2026-12-21T13:57:00Z")))
@@ -64,16 +67,16 @@ class RecognisedWorksTest {
     @Test
     fun `a programme whose start was revised is still found`() {
         val programs = RecognisedWorks.parseDay(day)
-        assertEquals(2, RecognisedWorks.find(kern.copy(start = Date(ms("2026-12-21T12:45:00Z"))), programs).size)
-        assertEquals(0, RecognisedWorks.find(kern.copy(start = Date(ms("2026-12-22T12:43:59Z"))), programs).size)
+        assertEquals(2, worksOf(kern.copy(start = Date(ms("2026-12-21T12:45:00Z"))), programs).size)
+        assertEquals(0, worksOf(kern.copy(start = Date(ms("2026-12-22T12:43:59Z"))), programs).size)
     }
 
     @Test
     fun `the news with the same start does not hide a programme`() {
         val programs = RecognisedWorks.parseDay(day)
         val news = RecognisedProgram(kern.start.time, "Hírek", emptyList())
-        assertEquals(2, RecognisedWorks.find(kern, listOf(news) + programs).size)
-        assertEquals(0, RecognisedWorks.find(kern.copy(title = "Hírek"), programs + news).size)
+        assertEquals(2, worksOf(kern, listOf(news) + programs).size)
+        assertEquals(0, worksOf(kern.copy(title = "Hírek"), programs + news).size)
     }
 
     @Test
