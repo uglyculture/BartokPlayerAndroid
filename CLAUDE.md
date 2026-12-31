@@ -22,6 +22,7 @@ Android app that streams and plays Bartók Rádió (Hungarian classical music ra
   - `Separators.kt` — Subprogramme start times, and reading them from descriptions
   - `RecognisedWorks.kt` — Works and the current piece from the speech-recognition server
   - `ProgramDetails.kt`, `ProgramDetailsView.kt` — Descriptions split into fields by the server, and the current position in them
+  - `RepeatedPerformers.kt` — Names whoever performs throughout a programme once, not at every work
   - `DayCalendar.kt` — Calendar for jumping to a day of the schedule
   - `SearchScreen.kt` — Search by composer, conductor, performer, venue, presenter (needs the server)
   - `SavedAudio.kt` — Days the radio has deleted, played from our server's copies; off by default, needs a listening code

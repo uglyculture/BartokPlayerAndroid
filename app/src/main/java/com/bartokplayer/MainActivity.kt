@@ -2915,7 +2915,13 @@ fun ProgramCard(
             )
             if (series != null) Text(series.episodeTitle, fontSize = 15.sp, color = Color.White)
             // The piece playing, here too because the list below can be long.
-            val pieces = remember(program) { DescriptionTimes.parse(program).separators }
+            val parsed = remember(program) { DescriptionTimes.parse(program).separators }
+            // Who performs throughout stands in the description below, if that is shown.
+            val shown = remember(program, showDescription) {
+                program.details?.takeIf { showDescription }
+                    ?.let { RepeatedPerformers.hide(it, parsed, program.recognisedAll) }
+            }
+            val pieces = shown?.separators ?: parsed
             pieces.getOrNull(pieces.indexAt(focusMs))?.let { piece ->
                 Spacer(Modifier.height(6.dp))
                 ProgramPosition.at(program, pieces, focusMs)?.let { (number, count) ->
@@ -2931,7 +2937,7 @@ fun ProgramCard(
                     Text(piece.detail, fontSize = 12.sp, color = DimText, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 // The presenter gives only the title; the description also has the movements and the recording.
-                val listed = program.details?.works.orEmpty()
+                val listed = (shown?.details ?: program.details)?.works.orEmpty()
                 ProgramPosition.places(listed, pieces)[pieces.indexOf(piece)]?.let {
                     WorkDetails(listed[it.work], it.part, 12.sp, 16.sp)
                 }
@@ -2985,8 +2991,7 @@ private fun ProgramDescription(
         )
     }
 
-    val details = program.details
-    if (details == null) {
+    if (program.details == null) {
         Column {
             Prose(parsed.intro)
             if (parsed.separators.isNotEmpty()) {
@@ -2998,22 +3003,25 @@ private fun ProgramDescription(
     }
 
     var showOriginal by remember(program.start) { mutableStateOf(false) }
-    val places = remember(program) { ProgramPosition.places(details.works, parsed.separators) }
+    val (details, separators) = remember(program) {
+        RepeatedPerformers.hide(program.details, parsed.separators, program.recognisedAll)
+    }
+    val places = remember(program) { ProgramPosition.places(details.works, separators) }
     // One list, if every item with a time is one of the listed works. Otherwise the items with times
     // come first, and the listed works after them if some may be missing there.
     val oneList = details.works.isNotEmpty() && places.none { it == null } &&
-        parsed.separators.all { it.followedBy.isEmpty() }
+        separators.all { it.followedBy.isEmpty() }
     Column {
         Prose(details.subtitle)
         details.performance.forEach { CreditText(it, fontSize, lineHeight) }
-        if (!oneList && parsed.separators.isNotEmpty()) {
-            SeparatorList(parsed.separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight, details.works, places)
+        if (!oneList && separators.isNotEmpty()) {
+            SeparatorList(separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight, details.works, places)
         }
-        if (oneList || details.works.size > parsed.separators.sumOf { 1 + it.followedBy.size }) {
-            if (!oneList && parsed.separators.isNotEmpty()) {
+        if (oneList || details.works.size > separators.sumOf { 1 + it.followedBy.size }) {
+            if (!oneList && separators.isNotEmpty()) {
                 Text("A meghirdetett művek:", fontSize = fontSize, color = DimText)
             }
-            ListedWorks(details.works, parsed.separators, places, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
+            ListedWorks(details.works, separators, places, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
         }
         details.staff.forEach { CreditText(it, fontSize, lineHeight) }
         details.notes.forEach { Prose(it) }
