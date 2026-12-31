@@ -8,22 +8,29 @@ import java.time.ZoneId
  * The start of one subprogramme (a work, a news bulletin, a quiz) inside a programme.
  *
  * Deliberately says nothing about where the time came from: the player only needs a list of these,
- * sorted by [startMs], whether it was read from the description ([DescriptionTimes]) or, later,
- * found in the audio.
+ * sorted by [startMs], whether it was read from the description ([DescriptionTimes]) or found in
+ * the audio ([RecognisedWorks]).
  *
  * [group] is the concert the item belongs to, if any. [isGuess] marks a time that may well be
- * wrong; the UI shows it with a "~".
+ * wrong; the UI shows it with a "~". [endMs] is null when the end isn't known. [followedBy] are the
+ * works played right after it whose own start isn't known, because they were announced together.
  */
 data class Separator(
     val startMs: Long,
     val title: String,
     val detail: String = "",
     val group: String? = null,
-    val isGuess: Boolean = false
-)
+    val isGuess: Boolean = false,
+    val endMs: Long? = null,
+    val followedBy: List<String> = emptyList()
+) {
+    /** What may be playing: without known starts, any of the works announced together. */
+    val playingTitle: String get() = (listOf(title) + followedBy).joinToString(" · ")
+}
 
-/** Index of the subprogramme playing at [atMs]; -1 before the first one. */
-fun List<Separator>.indexAt(atMs: Long): Int = indexOfLast { it.startMs <= atMs }
+/** Index of the subprogramme playing at [atMs]; -1 before the first one and after a known end. */
+fun List<Separator>.indexAt(atMs: Long): Int =
+    indexOfLast { it.startMs <= atMs }.takeIf { it >= 0 && (this[it].endMs ?: Long.MAX_VALUE) > atMs } ?: -1
 
 /**
  * Where "previous" goes from [atMs]: the start of the current item, or of the one before it when
@@ -65,8 +72,11 @@ object DescriptionTimes {
         val detail = mutableListOf<String>()
     }
 
-    fun parse(program: ProgramInfo): Result =
-        parse(program.description, program.start.time, program.end.time)
+    /** With the works found in the audio, if there are any, replacing their published times. */
+    fun parse(program: ProgramInfo): Result {
+        val published = parse(program.description, program.start.time, program.end.time)
+        return published.copy(separators = RecognisedWorks.merge(program.recognised, published.separators))
+    }
 
     fun parse(description: String, programStartMs: Long, programEndMs: Long): Result {
         val start = Instant.ofEpochMilli(programStartMs)

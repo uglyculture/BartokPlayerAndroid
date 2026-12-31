@@ -20,6 +20,7 @@ Android app that streams and plays Bartók Rádió (Hungarian classical music ra
   - `PlaybackService.kt` — MediaSessionService with ExoPlayer, stream failover
   - `ProgramSchedule.kt` — Fetches program schedule XML from mediaklikk.hu
   - `Separators.kt` — Subprogramme start times, and reading them from descriptions
+  - `RecognisedWorks.kt` — Works and the current piece from the speech-recognition server
 - `app/src/main/assets/streams.txt` — Stream URLs
 - `app/src/main/res/` — Android resources (icons, themes, strings)
 
@@ -29,6 +30,10 @@ Android app that streams and plays Bartók Rádió (Hungarian classical music ra
 ./gradlew assembleRelease  # Release APK
 ```
 Or open in Android Studio and run directly.
+
+Works found by speech recognition come from the server in the BartokAI repository. Pass its address
+with `-PbartokServer=http://<address>:8000`; without it the feature is off. Plain http works only in
+debug builds.
 
 ## Publishing to Google Play
 Gradle Play Publisher 3.x (4.x needs AGP 9). For each release:

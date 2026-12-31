@@ -22,6 +22,11 @@ android {
         targetSdk = 36
         versionCode = 8
         versionName = "1.7"
+
+        // Address of the server that recognises works (BartokAI, folder "server"), for example
+        // ./gradlew assembleDebug -PbartokServer=http://192.168.1.10:8000 — empty: not used.
+        val server = providers.gradleProperty("bartokServer").getOrElse("").trimEnd('/')
+        buildConfigField("String", "SERVER_URL", "\"$server\"")
     }
 
     signingConfigs {
@@ -53,6 +58,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {
@@ -93,4 +99,5 @@ dependencies {
     implementation("com.google.guava:guava:33.3.1-android")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")   // the real one; android.jar only has stubs
 }
