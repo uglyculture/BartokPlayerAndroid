@@ -205,6 +205,7 @@ class PlaybackService : MediaSessionService() {
         streamUrls.forEachIndexed { i, url -> DebugLogger.i("  [$i] $url") }
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        SavedAudio.load(this)
         simpleBuffering = prefs.getBoolean(KEY_SIMPLE_BUFFERING, DEFAULT_SIMPLE_BUFFERING)
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         DebugLogger.i("Buffering strategy: ${if (simpleBuffering) "SIMPLE (direct stream)" else "DVR ring"}")
@@ -225,7 +226,7 @@ class PlaybackService : MediaSessionService() {
         val bufferUrls = streamUrls.filter { it.contains(".mp3", ignoreCase = true) }
             .ifEmpty { streamUrls }
         liveBuffer = LiveBuffer(File(filesDir, "live_buffer.ring"), bufferUrls)
-        val dataSourceFactory = DvrDataSourceFactory(liveBuffer!!, DefaultHttpDataSource.Factory())
+        val dataSourceFactory = DvrDataSourceFactory(liveBuffer!!, SavedAudio.withCode(DefaultHttpDataSource.Factory()))
 
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(
@@ -820,10 +821,13 @@ class PlaybackService : MediaSessionService() {
         // liveEdgeMinNewMs of new archive exists, and the reachable-new figure it sees equals the
         // window length — so keeping the window well above that threshold is what makes AOD
         // self-sustaining near the edge.
-        val start = targetAbsoluteMs.coerceAtMost(liveEnd - minAodWindowMs)
+        val saved = SavedAudio.isOn && SavedAudio.isGone(SavedAudio.startFor(targetAbsoluteMs))
+        val start = if (saved) SavedAudio.startFor(targetAbsoluteMs)
+            else targetAbsoluteMs.coerceAtMost(liveEnd - minAodWindowMs)
         // Cap the window so the CDN starts streaming quickly; extendAtLiveEdge continues past it.
-        val end = min(start + maxWindowMs, liveEnd)
-        val url = AodUrl.url(start, end)
+        // What the radio no longer has comes from our own copies, if that option is on.
+        val end = min(start + maxWindowMs, if (saved) SavedAudio.midnightAfter(start) else liveEnd)
+        val url = if (saved) SavedAudio.url(start, end) else AodUrl.url(start, end)
         DebugLogger.i("loadAod: start=$start end=$end (window ${(end - start) / 1000}s) url=$url")
 
         // The archive is a finite file the CDN serves faster than 1x, so it wants the ring
@@ -844,7 +848,9 @@ class PlaybackService : MediaSessionService() {
         player.prepare()
         player.playWhenReady = true
         player.play()
-        scheduleLiveEdgeExtension(player)
+        // A saved window is played to its end (STATE_ENDED): extending early near midnight would
+        // open ever shorter pieces of the same day.
+        if (!saved) scheduleLiveEdgeExtension(player)
     }
 
     /**

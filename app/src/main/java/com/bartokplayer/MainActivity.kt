@@ -42,6 +42,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -73,6 +75,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -191,6 +194,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SavedAudio.load(this)
 
         handleDeepLink(intent)
 
@@ -414,6 +418,13 @@ class MainActivity : ComponentActivity() {
                         }
                         FavoritesStore.save(this@MainActivity, favorites)
                     }
+                }
+
+                // The day list reaches back as far as there is audio: the radio's, or our own copies.
+                var oldestDayOffset by remember { mutableIntStateOf(-185) }
+                LaunchedEffect(SavedAudio.isOn) {
+                    val first = if (SavedAudio.isOn) SavedAudio.firstDayOffset() else null
+                    oldestDayOffset = minOf(-185, first ?: -185)
                 }
 
                 // Populate the cache for the shown day and prefetch its neighbours so swiping animates
@@ -763,22 +774,17 @@ class MainActivity : ComponentActivity() {
                     nowMs = nowMs,
                     playPrograms = playPrograms.map(::withRecognised),
                     listDayOffset = listDayOffset,
+                    oldestDayOffset = oldestDayOffset,
                     getDayPrograms = getDayPrograms,
                     getDayLabel = getDayLabel,
-                    onDayChange = { delta -> listDayOffset = (listDayOffset + delta).coerceIn(-185, 14) },
+                    onDayChange = { delta -> listDayOffset = (listDayOffset + delta).coerceIn(oldestDayOffset, LAST_DAY_OFFSET) },
                     onJumpToday = { listDayOffset = 0 },
                     onShowPlayDay = {
                         // Open the list on the day of what's playing, so it can focus that program.
                         val focusMs = if (isLive) System.currentTimeMillis() else playheadMs
-                        val target = dayKey(focusMs)
-                        val estimate = java.time.temporal.ChronoUnit.DAYS.between(
-                            java.time.LocalDate.now(budapestTz.toZoneId()),
-                            java.time.Instant.ofEpochMilli(focusMs).atZone(budapestTz.toZoneId()).toLocalDate()
-                        ).toInt()
-                        // dayMsFor() adds whole 24h steps, which a DST day can push one date over.
-                        listDayOffset = (listOf(estimate, estimate - 1, estimate + 1)
-                            .firstOrNull { dayKey(dayMsFor(it)) == target }
-                            ?: estimate).coerceIn(-185, 14)
+                        val zone = budapestTz.toZoneId()
+                        val date = java.time.Instant.ofEpochMilli(focusMs).atZone(zone).toLocalDate()
+                        listDayOffset = dayOffsetFor(date, System.currentTimeMillis(), zone).coerceIn(oldestDayOffset, LAST_DAY_OFFSET)
                     },
                     onTimeTravel = { startMs ->
                         // Optimistic UI update: MediaMetadata.equals() ignores the extras bundle, so
@@ -1078,6 +1084,7 @@ fun BartokPlayerScreen(
     nowMs: Long,
     playPrograms: List<ProgramInfo>,
     listDayOffset: Int,
+    oldestDayOffset: Int,
     getDayPrograms: (Int) -> List<ProgramInfo>,
     getDayLabel: (Int) -> String,
     onDayChange: (Int) -> Unit,
@@ -1181,6 +1188,7 @@ fun BartokPlayerScreen(
                 focusMs = focusMs,
                 nowMs = nowMs,
                 listDayOffset = listDayOffset,
+                oldestDayOffset = oldestDayOffset,
                 getDayPrograms = getDayPrograms,
                 getDayLabel = getDayLabel,
                 onDayChange = onDayChange,
@@ -1795,6 +1803,7 @@ fun DaySchedule(
     focusMs: Long,
     nowMs: Long,
     listDayOffset: Int,
+    oldestDayOffset: Int,
     getDayPrograms: (Int) -> List<ProgramInfo>,
     getDayLabel: (Int) -> String,
     onDayChange: (Int) -> Unit,
@@ -1813,6 +1822,16 @@ fun DaySchedule(
     val currentOnUserDrag by rememberUpdatedState(onUserDrag)
     val currentOnFocusDoubleTap by rememberUpdatedState(onFocusDoubleTap)
     val blackout = Modifier.graphicsLayer { alpha = reveal() }
+
+    var showCalendar by remember { mutableStateOf(false) }
+    if (showCalendar) {
+        DayCalendar(
+            offset = listDayOffset,
+            oldestOffset = oldestDayOffset,
+            onPick = { onDayChange(it - listDayOffset) },
+            onDismiss = { showCalendar = false }
+        )
+    }
 
     AnimatedContent(
         targetState = listDayOffset,
@@ -1890,6 +1909,7 @@ fun DaySchedule(
                     isToday = offset == 0,
                     interactive = expanded,
                     onDayChange = onDayChange,
+                    onOpenCalendar = { showCalendar = true },
                     onJumpToday = onJumpToday,
                     showDescriptions = showDescriptions,
                     onToggleDescriptions = onToggleDescriptions,
@@ -1953,6 +1973,7 @@ private fun ScheduleDayHeader(
     isToday: Boolean,
     interactive: Boolean,
     onDayChange: (Int) -> Unit,
+    onOpenCalendar: () -> Unit,
     onJumpToday: () -> Unit,
     showDescriptions: Boolean,
     onToggleDescriptions: (Boolean) -> Unit,
@@ -1971,7 +1992,23 @@ private fun ScheduleDayHeader(
                 modifier = Modifier.size(22.dp).clickable(enabled = interactive) { onDayChange(-1) }
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(dayLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                // The date opens a calendar, for days too far to step to.
+                Row(
+                    modifier = Modifier
+                        .background(Color(0xFF2A2A2A), RoundedCornerShape(8.dp))
+                        .clickable(enabled = interactive, onClickLabel = "Naptár") { onOpenCalendar() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CalendarMonth,
+                        contentDescription = null,
+                        tint = Cyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(dayLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
                 // Jump straight back to today when viewing another day — a clearly labelled
                 // "Ma" button so it's obvious (new #2).
                 if (!isToday) {
@@ -1980,7 +2017,7 @@ private fun ScheduleDayHeader(
                         modifier = Modifier
                             .background(Color(0xFF2A2A2A), RoundedCornerShape(8.dp))
                             .clickable(enabled = interactive) { onJumpToday() }
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -2145,7 +2182,7 @@ fun SettingsDialog(
         onDismissRequest = onDismiss,
         title = { Text("Beállítások") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 // Auto-play
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2222,6 +2259,8 @@ fun SettingsDialog(
                         )
                     )
                 }
+
+                SavedAudioSetting()
 
                 // Bluetooth device selection
                 Spacer(Modifier.height(16.dp))
