@@ -42,6 +42,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -191,6 +193,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SavedAudio.load(this)
 
         handleDeepLink(intent)
 
@@ -414,6 +417,13 @@ class MainActivity : ComponentActivity() {
                         }
                         FavoritesStore.save(this@MainActivity, favorites)
                     }
+                }
+
+                // The day list reaches back as far as there is audio: the radio's, or our own copies.
+                var oldestDayOffset by remember { mutableIntStateOf(-185) }
+                LaunchedEffect(SavedAudio.isOn) {
+                    val first = if (SavedAudio.isOn) SavedAudio.firstDayOffset() else null
+                    oldestDayOffset = minOf(-185, first ?: -185)
                 }
 
                 // Populate the cache for the shown day and prefetch its neighbours so swiping animates
@@ -765,7 +775,7 @@ class MainActivity : ComponentActivity() {
                     listDayOffset = listDayOffset,
                     getDayPrograms = getDayPrograms,
                     getDayLabel = getDayLabel,
-                    onDayChange = { delta -> listDayOffset = (listDayOffset + delta).coerceIn(-185, 14) },
+                    onDayChange = { delta -> listDayOffset = (listDayOffset + delta).coerceIn(oldestDayOffset, 14) },
                     onJumpToday = { listDayOffset = 0 },
                     onShowPlayDay = {
                         // Open the list on the day of what's playing, so it can focus that program.
@@ -778,7 +788,7 @@ class MainActivity : ComponentActivity() {
                         // dayMsFor() adds whole 24h steps, which a DST day can push one date over.
                         listDayOffset = (listOf(estimate, estimate - 1, estimate + 1)
                             .firstOrNull { dayKey(dayMsFor(it)) == target }
-                            ?: estimate).coerceIn(-185, 14)
+                            ?: estimate).coerceIn(oldestDayOffset, 14)
                     },
                     onTimeTravel = { startMs ->
                         // Optimistic UI update: MediaMetadata.equals() ignores the extras bundle, so
@@ -2145,7 +2155,7 @@ fun SettingsDialog(
         onDismissRequest = onDismiss,
         title = { Text("Beállítások") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 // Auto-play
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2222,6 +2232,8 @@ fun SettingsDialog(
                         )
                     )
                 }
+
+                SavedAudioSetting()
 
                 // Bluetooth device selection
                 Spacer(Modifier.height(16.dp))
