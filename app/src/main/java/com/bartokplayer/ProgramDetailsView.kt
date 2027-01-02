@@ -69,6 +69,7 @@ private fun DetailText(text: String, fontSize: TextUnit, lineHeight: TextUnit) =
  */
 @Composable
 fun ListedWorks(
+    program: ProgramInfo,
     works: List<ListedWork>,
     separators: List<Separator>,
     places: List<ProgramPosition.Place?>,
@@ -78,6 +79,7 @@ fun ListedWorks(
     fontSize: TextUnit,
     lineHeight: TextUnit
 ) {
+    val starred = starredStarts(program)
     val playing = if (focusMs == null) null else places.getOrNull(separators.indexAt(focusMs))
 
     Column(modifier = Modifier.padding(vertical = 6.dp)) {
@@ -85,7 +87,7 @@ fun ListedWorks(
             // The heading of works announced one by one has no time of its own; its parts have.
             val item = separators.filterIndexed { i, _ -> places[i] == ProgramPosition.Place(index, null) }.firstOrNull()
             val number = if (work.parts.isEmpty()) "${index + 1}." else ""
-            WorkRow(item, number, playing?.work == index && playing.part == null, nowMs, onTimeTravel, fontSize, lineHeight) { color ->
+            WorkRow(program, item, starred, number, playing?.work == index && playing.part == null, nowMs, onTimeTravel, fontSize, lineHeight) { color ->
                 Text(
                     work.fullTitle, fontSize = fontSize, lineHeight = lineHeight, color = color,
                     fontWeight = if (playing?.work == index || work.parts.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal
@@ -97,7 +99,7 @@ fun ListedWorks(
             work.parts.forEachIndexed { p, part ->
                 val partItem = separators.filterIndexed { i, _ -> places[i] == ProgramPosition.Place(index, p) }.firstOrNull()
                 val current = playing?.work == index && playing.part == p
-                WorkRow(partItem, "", current, nowMs, onTimeTravel, fontSize, lineHeight, indent = 14.dp) { color ->
+                WorkRow(program, partItem, starred, "", current, nowMs, onTimeTravel, fontSize, lineHeight, indent = 14.dp) { color ->
                     Text(
                         part.fullTitle, fontSize = fontSize, lineHeight = lineHeight, color = color,
                         fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal
@@ -109,10 +111,15 @@ fun ListedWorks(
     }
 }
 
-/** A line of the list: the time of [item], or [number], which may be empty, where it isn't known. */
+/**
+ * A line of the list: the time of [item] and a star, or [number], which may be empty, where the time
+ * isn't known.
+ */
 @Composable
 private fun WorkRow(
+    program: ProgramInfo,
     item: Separator?,
+    starred: Set<Long>,
     number: String,
     current: Boolean,
     nowMs: Long,
@@ -139,5 +146,6 @@ private fun WorkRow(
             modifier = Modifier.width(56.dp)
         )
         Column(modifier = Modifier.weight(1f).padding(start = indent)) { content(if (current) Cyan else Color.White) }
+        if (item != null) WorkStar(program, item, item.startMs in starred)
     }
 }

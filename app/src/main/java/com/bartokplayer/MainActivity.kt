@@ -140,6 +140,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -420,6 +421,35 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Subprogrammes starred before their programme's list was complete get the final times
+                // as soon as that is loaded.
+                LaunchedEffect(Unit) {
+                    snapshotFlow { recognisedDays.toMap() to scheduleCache.toMap() }.collect { (days, schedules) ->
+                        val open = favorites.filter { it.program != null && !it.settled }
+                        if (open.isEmpty()) return@collect
+                        val programs = open.map { dayKey(it.program!!.startMs) }.distinct()
+                            .filter { it in days }.flatMap { schedules[it].orEmpty() }.map(::withRecognised)
+                        val settled = FavoriteWorks.settle(favorites, programs)
+                        if (settled != favorites) {
+                            favorites = settled
+                            FavoritesStore.save(this@MainActivity, favorites)
+                        }
+                    }
+                }
+                // On launch, load the days of recent ones; for older ones the server has no more to say.
+                LaunchedEffect(Unit) {
+                    if (!RecognisedWorks.isEnabled) return@LaunchedEffect
+                    delay(5_000L)
+                    val now = System.currentTimeMillis()
+                    favorites.mapNotNull { f -> f.program?.takeIf { !f.settled } }
+                        .filter { it.endMs in (now - 14 * 86_400_000L)..now }
+                        .distinctBy { dayKey(it.startMs) }
+                        .forEach {
+                            programsForDay(it.startMs)
+                            loadRecognised(it.startMs)
+                        }
+                }
+
                 // The day list reaches back as far as there is audio: the radio's, or our own copies.
                 var oldestDayOffset by remember { mutableIntStateOf(-185) }
                 LaunchedEffect(SavedAudio.isOn) {
@@ -623,7 +653,22 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                BartokPlayerScreen(
+                val starredWorks = remember {
+                    object : StarredWorks {
+                        override val all get() = favorites
+                        override fun toggle(program: ProgramInfo, startMs: Long) {
+                            val starred = FavoriteWorks.starred(program, favorites)[startMs]
+                            favorites = if (starred != null) {
+                                favorites.filterNot { it.key == starred.key }
+                            } else {
+                                favorites + (FavoriteWorks.create(program, startMs) ?: return)
+                            }.sortedByDescending { it.startMs }
+                            FavoritesStore.save(this@MainActivity, favorites)
+                        }
+                    }
+                }
+
+                CompositionLocalProvider(LocalStarredWorks provides starredWorks) { BartokPlayerScreen(
                     isPlaying = isPlaying,
                     isBuffering = isBuffering,
                     sourceStatus = sourceStatus,
@@ -830,10 +875,10 @@ class MainActivity : ComponentActivity() {
                     },
                     onDismissResume = { clearArchiveResume() },
                     favorites = favorites,
-                    isFavorite = { program -> favorites.any { it.startMs == program.start.time } },
+                    isFavorite = { program -> favorites.any { it.program == null && it.startMs == program.start.time } },
                     onToggleFavorite = { program ->
-                        favorites = if (favorites.any { it.startMs == program.start.time }) {
-                            favorites.filterNot { it.startMs == program.start.time }
+                        favorites = if (favorites.any { it.program == null && it.startMs == program.start.time }) {
+                            favorites.filterNot { it.program == null && it.startMs == program.start.time }
                         } else {
                             favorites + Favorite(
                                 program.title, program.start.time, program.end.time, program.description
@@ -842,17 +887,17 @@ class MainActivity : ComponentActivity() {
                         FavoritesStore.save(this@MainActivity, favorites)
                     },
                     onRemoveFavorite = { fav ->
-                        favorites = favorites.filterNot { it.startMs == fav.startMs }
+                        favorites = favorites.filterNot { it.key == fav.key }
                         FavoritesStore.save(this@MainActivity, favorites)
                     },
                     onRestoreFavorite = { fav ->
-                        if (favorites.none { it.startMs == fav.startMs }) {
+                        if (favorites.none { it.key == fav.key }) {
                             favorites = (favorites + fav).sortedByDescending { it.startMs }
                             FavoritesStore.save(this@MainActivity, favorites)
                         }
                     },
                     onShareFavorite = { fav -> shareFavorite(fav) }
-                )
+                ) }
             }
         }
     }
@@ -883,13 +928,15 @@ class MainActivity : ComponentActivity() {
         val tz = java.util.TimeZone.getTimeZone("Europe/Budapest")
         val dateFmt = SimpleDateFormat("yyyy. MMMM d., EEEE", Locale("hu")).apply { timeZone = tz }
         val timeFmt = SimpleDateFormat("HH:mm", Locale("hu")).apply { timeZone = tz }
+        val endMs = fav.endMs.takeIf { it > fav.startMs } ?: fav.program?.endMs ?: fav.endMs
         val text = buildString {
             append(fav.title).append('\n')
+            fav.program?.let { append(it.title).append('\n') }
             append("Bartók Rádió — ")
             append(dateFmt.format(java.util.Date(fav.startMs))).append(' ')
             append(timeFmt.format(java.util.Date(fav.startMs)))
-            append('–').append(timeFmt.format(java.util.Date(fav.endMs))).append('\n')
-            append(AodUrl.url(fav.startMs, fav.endMs))
+            append('–').append(timeFmt.format(java.util.Date(endMs))).append('\n')
+            append(AodUrl.url(fav.startMs, endMs))
         }
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -2385,6 +2432,8 @@ private class FavoriteEntry(val fav: Favorite) {
     val description = fav.description.orEmpty()
     val foldedTitle = foldForSearch(fav.title)
     val foldedDescription = foldForSearch(description)
+    val programTitle = fav.program?.title.orEmpty()
+    val foldedProgramTitle = foldForSearch(programTitle)
 }
 
 /**
@@ -2454,7 +2503,7 @@ fun FavoritesScreen(
 
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(FavoriteSort.DATE) }
-    var expandedStart by remember { mutableStateOf<Long?>(null) }
+    var expandedKey by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -2467,7 +2516,9 @@ fun FavoritesScreen(
     val monthFmt = remember { SimpleDateFormat("yyyy. LLLL", Locale("hu")) }
     val shown = remember(entries, terms, sort) {
         val hits = entries.filter { e ->
-            terms.all { t -> e.foldedTitle.contains(t) || e.foldedDescription.contains(t) }
+            terms.all { t -> 
+                e.foldedTitle.contains(t) || e.foldedDescription.contains(t) || e.foldedProgramTitle.contains(t)
+            }
         }
         when (sort) {
             FavoriteSort.DATE -> hits.sortedByDescending { it.fav.startMs }
@@ -2563,7 +2614,7 @@ fun FavoritesScreen(
                     when {
                         favorites.isEmpty() -> item {
                             Text(
-                                "Még nincs csillagozott műsor.\nCsillagozd meg a műsort a listában vagy a kártyán.",
+                                "Még nincs kedvenced.\nCsillagozd meg a műsort vagy egy művet a listában vagy a kártyán.",
                                 color = DimText,
                                 fontSize = 14.sp,
                                 modifier = Modifier.padding(vertical = 16.dp, horizontal = 4.dp)
@@ -2601,16 +2652,16 @@ fun FavoritesScreen(
                                 )
                             }
                         }
-                        items(group, key = { it.fav.startMs }) { entry ->
+                        items(group, key = { it.fav.key }) { entry ->
                             val fav = entry.fav
-                            val expanded = expandedStart == fav.startMs
+                            val expanded = expandedKey == fav.key
                             FavoriteItem(
                                 entry = entry,
                                 terms = terms,
                                 nowMs = nowMs,
                                 expanded = expanded,
                                 onToggleExpanded = {
-                                    expandedStart = if (expanded) null else fav.startMs
+                                    expandedKey = if (expanded) null else fav.key
                                 },
                                 onPlay = {
                                     keyboard?.hide()
@@ -2619,7 +2670,7 @@ fun FavoritesScreen(
                                 onShare = { onShare(fav) },
                                 onRemove = {
                                     onRemove(fav)
-                                    if (expanded) expandedStart = null
+                                    if (expanded) expandedKey = null
                                     scope.launch {
                                         snackbar.currentSnackbarData?.dismiss()
                                         val result = snackbar.showSnackbar(
@@ -2664,7 +2715,7 @@ private fun SortChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * One favorite: when it aired, its full title, and its description — three lines collapsed (the
+ * One favorite: when it aired, its full title, for a subprogramme also its programme's, and its description — three lines collapsed (the
  * matching ones while searching), all of it expanded, along with share and remove. The play button
  * is always there; a favorite that hasn't aired yet can't be played.
  */
@@ -2696,6 +2747,7 @@ private fun FavoriteItem(
         }
     }
     val title = remember(entry, terms) { highlight(fav.title, entry.foldedTitle, terms) }
+    val programTitle = remember(entry, terms) { highlight(entry.programTitle, entry.foldedProgramTitle, terms) }
     val body = remember(entry, terms, expanded) {
         if (expanded) {
             highlight(entry.description, entry.foldedDescription, terms)
@@ -2740,6 +2792,9 @@ private fun FavoriteItem(
                     color = Color.White,
                     lineHeight = 20.sp
                 )
+                if (programTitle.isNotEmpty()) {
+                    Text(programTitle, fontSize = 12.sp, color = Cyan, lineHeight = 16.sp)
+                }
                 if (body.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -2927,12 +2982,16 @@ fun ProgramCard(
                 ProgramPosition.at(program, pieces, focusMs)?.let { (number, count) ->
                     Text("Mű: $number / $count", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = YellowAccent)
                 }
-                Text(
-                    text = (if (piece.isGuess) "~ " else "") + piece.playingTitle,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Cyan
-                )
+                Row {
+                    Text(
+                        text = (if (piece.isGuess) "~ " else "") + piece.playingTitle,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Cyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                    WorkStar(program, piece, piece.startMs in starredStarts(program))
+                }
                 if (piece.detail.isNotEmpty()) {
                     Text(piece.detail, fontSize = 12.sp, color = DimText, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -2995,7 +3054,7 @@ private fun ProgramDescription(
         Column {
             Prose(parsed.intro)
             if (parsed.separators.isNotEmpty()) {
-                SeparatorList(parsed.separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
+                SeparatorList(program, parsed.separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
             }
             Prose(parsed.outro)
         }
@@ -3015,13 +3074,13 @@ private fun ProgramDescription(
         Prose(details.subtitle)
         details.performance.forEach { CreditText(it, fontSize, lineHeight) }
         if (!oneList && separators.isNotEmpty()) {
-            SeparatorList(separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight, details.works, places)
+            SeparatorList(program, separators, focusMs, nowMs, onTimeTravel, fontSize, lineHeight, details.works, places)
         }
         if (oneList || details.works.size > separators.sumOf { 1 + it.followedBy.size }) {
             if (!oneList && separators.isNotEmpty()) {
                 Text("A meghirdetett művek:", fontSize = fontSize, color = DimText)
             }
-            ListedWorks(details.works, separators, places, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
+            ListedWorks(program, details.works, separators, places, focusMs, nowMs, onTimeTravel, fontSize, lineHeight)
         }
         details.staff.forEach { CreditText(it, fontSize, lineHeight) }
         details.notes.forEach { Prose(it) }
@@ -3044,6 +3103,7 @@ private fun ProgramDescription(
  */
 @Composable
 private fun SeparatorList(
+    program: ProgramInfo,
     separators: List<Separator>,
     focusMs: Long?,
     nowMs: Long,
@@ -3055,6 +3115,7 @@ private fun SeparatorList(
 ) {
     val timeFormat = remember { SimpleDateFormat("H:mm", Locale.getDefault()) }
     val current = if (focusMs == null) -1 else separators.indexAt(focusMs)
+    val starred = starredStarts(program)
 
     Column(modifier = Modifier.padding(vertical = 6.dp)) {
         separators.forEachIndexed { index, item ->
@@ -3094,6 +3155,7 @@ private fun SeparatorList(
                         Text("utána: $it", fontSize = fontSize, lineHeight = lineHeight, color = color)
                     }
                 }
+                WorkStar(program, item, item.startMs in starred)
             }
         }
         if (separators.any { it.isGuess }) {
