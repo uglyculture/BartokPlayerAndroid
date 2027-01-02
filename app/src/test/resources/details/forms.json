@@ -1,0 +1,2734 @@
+{
+ "programmes": [
+  {
+   "id": 9000,
+   "starts_at": "2026-12-22T23:03:00+01:00",
+   "ends_at": "2026-12-23T00:03:00+01:00",
+   "title": "Éjszakai jazzklub",
+   "recognised": true,
+   "form": {
+    "schema": 1,
+    "layout": "recordings",
+    "series": "Éjszakai jazzklub",
+    "subtitle": "Lemezbemutató – Barabás: Orbit",
+    "credits": [
+     {
+      "role": "guest",
+      "name": "Barabás Lőrinc",
+      "as": "kompozíció, trombita, zongora, elektronika"
+     },
+     {
+      "role": "presenter",
+      "name": "Fellegi Lénárd"
+     },
+     {
+      "role": "editor",
+      "name": "Veisz Gábor"
+     }
+    ],
+    "items": [
+     {
+      "kind": "work",
+      "title": "Fanfare",
+      "number": "1",
+      "starts_at": "2026-12-22T23:09:09+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "title": "Red",
+      "number": "2"
+     },
+     {
+      "kind": "work",
+      "title": "Six Hundred",
+      "number": "3"
+     },
+     {
+      "kind": "work",
+      "title": "Orbit",
+      "number": "4"
+     },
+     {
+      "kind": "work",
+      "title": "Flow",
+      "number": "5"
+     },
+     {
+      "kind": "work",
+      "title": "Home",
+      "number": "6"
+     },
+     {
+      "kind": "work",
+      "title": "Topanga",
+      "number": "7"
+     },
+     {
+      "kind": "work",
+      "title": "Rover",
+      "number": "8"
+     },
+     {
+      "kind": "work",
+      "title": "Moon",
+      "number": "9"
+     },
+     {
+      "kind": "work",
+      "title": "Eclipse",
+      "number": "10"
+     }
+    ],
+    "composers": [
+     {
+      "name": "Barabás Lőrinc"
+     }
+    ],
+    "album": "Barabás: Orbit"
+   }
+  },
+  {
+   "id": 9016,
+   "starts_at": "2026-12-20T17:29:00+01:00",
+   "ends_at": "2026-12-20T18:29:00+01:00",
+   "title": "Zenei találkozások",
+   "recognised": true,
+   "form": {
+    "schema": 1,
+    "layout": "recordings",
+    "series": "Zenei találkozások",
+    "credits": [
+     {
+      "role": "presenter",
+      "name": "Becze Szilvia"
+     },
+     {
+      "role": "editor",
+      "name": "Veisz Gábor"
+     }
+    ],
+    "items": [
+     {
+      "kind": "work",
+      "number": "I",
+      "items": [
+       {
+        "kind": "performance",
+        "credits": [
+         {
+          "role": "performer",
+          "name": "Ruggero Raimondi",
+          "as": "Mózes"
+         },
+         {
+          "role": "performer",
+          "name": "Salvatore Fisichella",
+          "as": "Áron"
+         },
+         {
+          "role": "performer",
+          "name": "June Anderson",
+          "as": "Anaisz"
+         },
+         {
+          "role": "performer",
+          "name": "Ambrosian Operakórus",
+          "ensemble": true
+         },
+         {
+          "role": "performer",
+          "name": "Philharmonia Zenekar",
+          "ensemble": true
+         },
+         {
+          "role": "conductor",
+          "name": "Claudio Scimone"
+         }
+        ],
+        "number": "1",
+        "starts_at": "2026-12-20T17:31:57+01:00",
+        "ends_at": "2026-12-20T17:37:05+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "work",
+        "composers": [
+         {
+          "name": "Niccolò Paganini"
+         }
+        ],
+        "credits": [
+         {
+          "role": "performer",
+          "name": "Zalai Antal",
+          "as": "hegedű"
+         },
+         {
+          "role": "performer",
+          "name": "Balog József",
+          "as": "zongora"
+         }
+        ],
+        "title": "Bevezetés és variációk Rossini Mózes c. operájának egy témájára",
+        "number": "2",
+        "starts_at": "2026-12-20T17:38:46+01:00",
+        "ends_at": "2026-12-20T17:44:39+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "work",
+        "composers": [
+         {
+          "name": "Bohuslav Martinů"
+         }
+        ],
+        "credits": [
+         {
+          "role": "performer",
+          "name": "Somodari Péter",
+          "as": "gordonka"
+         },
+         {
+          "role": "performer",
+          "name": "Gulyás Márta",
+          "as": "zongora"
+         }
+        ],
+        "title": "Változatok egy Rossini-témára",
+        "number": "3",
+        "starts_at": "2026-12-20T17:44:46+01:00",
+        "ends_at": "2026-12-20T17:52:34+01:00",
+        "time_from": "sound"
+       }
+      ],
+      "composers": [
+       {
+        "name": "Gioachino Rossini"
+       }
+      ],
+      "title": "Mózes – Preghiera III. felv.",
+      "about": [
+       "A botrányos bemutató után a librettista, Tottola, egy évvel később teljesen átírta a harmadik felvonást."
+      ]
+     },
+     {
+      "kind": "work",
+      "number": "II",
+      "items": [
+       {
+        "kind": "performance",
+        "credits": [
+         {
+          "role": "performer",
+          "name": "Berlini Filharmonikusok",
+          "ensemble": true
+         },
+         {
+          "role": "conductor",
+          "name": "Solti György"
+         }
+        ],
+        "number": "1",
+        "starts_at": "2026-12-20T17:53:43+01:00",
+        "ends_at": "2026-12-20T18:03:20+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "performance",
+        "note": "Saját átirata",
+        "credits": [
+         {
+          "role": "performer",
+          "name": "Götz Nándor",
+          "as": "altszaxofon"
+         },
+         {
+          "role": "performer",
+          "name": "Ogata Daisuke",
+          "as": "zongora"
+         }
+        ],
+        "number": "2",
+        "starts_at": "2026-12-20T18:03:34+01:00",
+        "ends_at": "2026-12-20T18:09:40+01:00",
+        "time_from": "sound"
+       }
+      ],
+      "composers": [
+       {
+        "name": "Richard Strauss"
+       }
+      ],
+      "title": "Salome – Hétfátyoltánc",
+      "about": [
+       "Strauss azután kezdett az operával foglalkozni, hogy Berlinben megnézte Oscar Wilde Salomé című színdarabjának német fordítását."
+      ]
+     },
+     {
+      "kind": "work",
+      "number": "III",
+      "items": [
+       {
+        "kind": "performance",
+        "credits": [
+         {
+          "role": "performer",
+          "name": "John Lennon",
+          "as": "ének, zongora, együttese"
+         }
+        ],
+        "number": "1",
+        "starts_at": "2026-12-20T18:09:54+01:00",
+        "ends_at": "2026-12-20T18:12:55+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "performance",
+        "credits": [
+         {
+          "role": "performer",
+          "name": "Gonzalo Rubalcaba",
+          "as": "zongora"
+         },
+         {
+          "role": "performer",
+          "name": "John Patitucci",
+          "as": "bőgő"
+         },
+         {
+          "role": "performer",
+          "name": "Jack DeJohnette",
+          "as": "dob"
+         }
+        ],
+        "number": "2",
+        "note": "Jazzfeldolgozás",
+        "starts_at": "2026-12-20T18:13:21+01:00",
+        "ends_at": "2026-12-20T18:20:37+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "performance",
+        "credits": [
+         {
+          "role": "performer",
+          "name": "Joan Baez",
+          "as": "ének, gitár"
+         }
+        ],
+        "number": "3",
+        "starts_at": "2026-12-20T18:21:18+01:00",
+        "ends_at": "2026-12-20T18:24:43+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "performance",
+        "note": "Louis Clark hangszerelése",
+        "credits": [
+         {
+          "role": "performer",
+          "name": "Joan Collins",
+          "as": "próza"
+         },
+         {
+          "role": "performer",
+          "name": "Royal Filharmonikus Zenekar",
+          "ensemble": true
+         },
+         {
+          "role": "conductor",
+          "name": "Louis Clark"
+         }
+        ],
+        "number": "4",
+        "starts_at": "2026-12-20T18:24:53+01:00",
+        "ends_at": "2026-12-20T18:28:14+01:00",
+        "time_from": "sound"
+       }
+      ],
+      "composers": [
+       {
+        "name": "John Lennon"
+       }
+      ],
+      "title": "Imagine",
+      "note": "1971-ben megjelent dal",
+      "about": [
+       "A dalt Yoko Ono 1964-es Grapefruit-kötetének képzeletre buzdító szövegei ihlették; Lennon később elismerte, hogy Ono sokat segített a dalszövegben, és 2017-ben társszerzőként ismerték el."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 542,
+   "starts_at": "2026-12-30T19:40:49+00:00",
+   "ends_at": "2026-12-30T21:00:14+00:00",
+   "title": "A Berlini Filharmonikusok szilveszteri hangversenye",
+   "recognised": true,
+   "form": {
+    "schema": 1,
+    "layout": "concert",
+    "title": "A Berlini Filharmonikusok szilveszteri hangversenye",
+    "credits": [
+     {
+      "role": "performer",
+      "name": "Berlini Filharmonikusok",
+      "ensemble": true
+     },
+     {
+      "role": "conductor",
+      "name": "Kirill Petrenko"
+     },
+     {
+      "role": "performer",
+      "name": "Benjamin Bernheim",
+      "as": "tenor"
+     }
+    ],
+    "event": {
+     "place": "Berlin, Filharmónia",
+     "date": "2025. december 31."
+    },
+    "items": [
+     {
+      "kind": "work",
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Benjamin Bernheim",
+        "as": "tenor",
+        "short": "Bernheim"
+       }
+      ],
+      "composers": [
+       {
+        "name": "Pjotr Csajkovszkij"
+       }
+      ],
+      "title": "Anyegin",
+      "items": [
+       {
+        "kind": "part",
+        "title": "Polonéz III. felv.",
+        "label": "a)",
+        "starts_at": "2026-12-30T20:41:24+01:00",
+        "ends_at": "2026-12-30T20:46:13+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "part",
+        "title": "Lenszkij áriája II. felv.",
+        "label": "b)",
+        "starts_at": "2026-12-30T20:46:24+01:00",
+        "ends_at": "2026-12-30T20:55:18+01:00",
+        "time_from": "sound"
+       }
+      ],
+      "number": "1"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Gabriel Fauré"
+       }
+      ],
+      "catalogue": "op. 78",
+      "title": "Sicilienne",
+      "number": "2",
+      "starts_at": "2026-12-30T20:55:38+01:00",
+      "ends_at": "2026-12-30T20:59:31+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Charles Gounod"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Benjamin Bernheim",
+        "as": "tenor",
+        "short": "Bernheim"
+       }
+      ],
+      "title": "Rómeó és Júlia – Rómeó cavatinája II. felv.",
+      "number": "3",
+      "starts_at": "2026-12-30T20:59:45+01:00",
+      "ends_at": "2026-12-30T21:04:16+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Pjotr Csajkovszkij"
+       }
+      ],
+      "title": "Rómeó és Júlia – nyitányfantázia Shakespeare nyomán",
+      "number": "4",
+      "starts_at": "2026-12-30T21:04:39+01:00",
+      "ends_at": "2026-12-30T21:24:40+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Jules Massenet"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Benjamin Bernheim",
+        "as": "tenor",
+        "short": "Bernheim"
+       }
+      ],
+      "title": "Werther – Werther áriája III. felv.",
+      "number": "5",
+      "starts_at": "2026-12-30T21:25:03+01:00",
+      "ends_at": "2026-12-30T21:28:47+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "group",
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Benjamin Bernheim",
+        "as": "tenor",
+        "short": "Bernheim"
+       }
+      ],
+      "composers": [
+       {
+        "name": "Georges Bizet"
+       }
+      ],
+      "items": [
+       {
+        "kind": "work",
+        "title": "Az arles-i lány – II. szvit – Farandole",
+        "label": "a)",
+        "starts_at": "2026-12-30T21:29:10+01:00",
+        "ends_at": "2026-12-30T21:32:44+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "work",
+        "title": "Carmen – Don José áriája (Virágária) I. felv.",
+        "label": "b)",
+        "starts_at": "2026-12-30T21:33:07+01:00",
+        "ends_at": "2026-12-30T21:38:02+01:00",
+        "time_from": "sound"
+       }
+      ],
+      "number": "6"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Emmanuel Chabrier"
+       }
+      ],
+      "title": "España – rapszódia",
+      "number": "7",
+      "starts_at": "2026-12-30T21:38:23+01:00",
+      "ends_at": "2026-12-30T21:44:44+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "George Gershwin"
+       }
+      ],
+      "title": "Kubai nyitány",
+      "number": "8",
+      "starts_at": "2026-12-30T21:44:57+01:00",
+      "ends_at": "2026-12-30T21:55:29+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "encore": true,
+      "composers": [
+       {
+        "name": "Giacomo Puccini"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Benjamin Bernheim",
+        "as": "tenor",
+        "short": "Bernheim"
+       }
+      ],
+      "title": "Tosca – Cavaradossi áriája III. felv.",
+      "starts_at": "2026-12-30T21:55:43+01:00",
+      "ends_at": "2026-12-30T21:59:20+01:00",
+      "time_from": "sound"
+     }
+    ]
+   }
+  },
+  {
+   "id": 9010,
+   "starts_at": "2026-12-22T00:00:00+01:00",
+   "ends_at": "2026-12-22T01:00:00+01:00",
+   "title": "Notturno",
+   "recognised": true,
+   "form": {
+    "schema": 1,
+    "layout": "playlist",
+    "series": "Notturno",
+    "credits": [
+     {
+      "role": "presenter",
+      "name": "Némethy Attila"
+     },
+     {
+      "role": "editor",
+      "name": "Katona Márta",
+      "as": "felelős szerkesztő"
+     },
+     {
+      "role": "editor",
+      "name": "Pap Sándor"
+     }
+    ],
+    "items": [
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Fanny Mendelssohn",
+        "years": "1805-1847"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Lengyel Rádió Katowicei Szimfonikus Zenekara",
+        "ensemble": true
+       },
+       {
+        "role": "conductor",
+        "name": "Lionel Bringuier"
+       }
+      ],
+      "title": "C-dúr nyitány",
+      "time": "0:00",
+      "about": [
+       "Fanny Mendelssohn 1805-ben született Hamburgban, és bár öccsével, Félixszel azonos zenei képzést kapott, nőként nem nyílhatott előtte olyan nyilvános zeneszerzői pálya; apja a zenét a lánya számára csupán dísznek tekintette."
+      ],
+      "starts_at": "2026-12-22T00:01:10+01:00",
+      "ends_at": "2026-12-22T00:10:48+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Georg Friedrich Händel",
+        "years": "1685-1759"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Musica Alta Ripa",
+        "ensemble": true
+       }
+      ],
+      "catalogue": "op. 2/4",
+      "title": "B-dúr triószonáta",
+      "time": "0:11",
+      "starts_at": "2026-12-22T00:11:08+01:00",
+      "ends_at": "2026-12-22T00:21:26+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Karol Szymanowski",
+        "years": "1882-1937"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Natalya Pasichnyk",
+        "as": "zongora"
+       }
+      ],
+      "catalogue": "op. 34/1",
+      "title": "Seherezádé –",
+      "time": "0:21",
+      "about": [
+       "Szymanowski számára az első világháború évei jelentették az egyik legaktívabb alkotókorszakát; 1914-es olaszországi és észak-afrikai útjáról élményekkel tért haza, zenéjére pedig Debussy és Ravel hatott."
+      ],
+      "starts_at": "2026-12-22T00:21:45+01:00",
+      "ends_at": "2026-12-22T00:31:02+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Hector Berlioz",
+        "years": "1803-1869"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Bergeni Filharmonikus Zenekar",
+        "ensemble": true
+       },
+       {
+        "role": "conductor",
+        "name": "John Nelson"
+       }
+      ],
+      "catalogue": "op. 3",
+      "title": "A vérbírák – Nyitány",
+      "time": "0:31",
+      "about": [
+       "Az opera bonyolult cselekménye a középkort, illetve a romantikus művészek sötét középkorról alkotott elképzelését idézi fel."
+      ],
+      "starts_at": "2026-12-22T00:31:23+01:00",
+      "ends_at": "2026-12-22T00:43:30+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Henriëtte Bosmans",
+        "years": "1895-1952"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Friedrich Thiele",
+        "as": "gordonka"
+       },
+       {
+        "role": "performer",
+        "name": "Amadeus Wiesensee",
+        "as": "zongora"
+       }
+      ],
+      "title": "a-moll szonáta – Allegro maestoso",
+      "time": "0:43",
+      "excerpt": "I. tétel",
+      "about": [
+       "Bosmans nagyon muzikális családból származott; apja és férje is tanárember volt."
+      ],
+      "starts_at": "2026-12-22T00:43:49+01:00",
+      "ends_at": "2026-12-22T00:51:31+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Henricus Albicastro",
+        "years": "cca.1700-?"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Ensemble 415",
+        "ensemble": true
+       }
+      ],
+      "note": "hegedűn km. a művészeti vezető: Chiara Banchini",
+      "catalogue": "op. 7/2",
+      "title": "d-moll concerto",
+      "time": "0:51",
+      "starts_at": "2026-12-22T00:51:51+01:00",
+      "ends_at": "2026-12-22T01:00:13+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Giovanni Pierluigi da Palestrina",
+        "years": "cca.1525-1594"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Maîtrise de Garçons de Colmar"
+       },
+       {
+        "role": "performer",
+        "name": "Gilles Binchois Együttes",
+        "ensemble": true
+       },
+       {
+        "role": "performer",
+        "name": "Bázeli Schola Cantorum Cantus Figuratus Együttese",
+        "ensemble": true
+       },
+       {
+        "role": "conductor",
+        "name": "Dominique Vellard"
+       }
+      ],
+      "title": "Missa in duplicibus minoribus",
+      "time": "1:00",
+      "about": [
+       "Palestrina a római iskola vezető alakja volt, és a zene mellett grammatikát is tanult; születési helyéről kevés adat maradt fenn, mert a város később porig égett."
+      ],
+      "starts_at": "2026-12-22T01:00:33+01:00",
+      "ends_at": "2026-12-22T01:34:28+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Stefan Bojsten",
+        "as": "zongora"
+       }
+      ],
+      "composers": [
+       {
+        "name": "Robert Schumann",
+        "years": "1810-1856"
+       }
+      ],
+      "catalogue": "op. 82",
+      "title": "Erdei képek",
+      "items": [
+       {
+        "kind": "part",
+        "title": "Erdőszélen",
+        "label": "a)"
+       },
+       {
+        "kind": "part",
+        "title": "A vadat leső vadász",
+        "label": "b)"
+       },
+       {
+        "kind": "part",
+        "title": "Magányos virágok",
+        "label": "c)"
+       },
+       {
+        "kind": "part",
+        "title": "Elátkozott hely",
+        "label": "d)"
+       },
+       {
+        "kind": "part",
+        "title": "Kellemes vidék",
+        "label": "e)"
+       },
+       {
+        "kind": "part",
+        "title": "Menedékhely",
+        "label": "f)"
+       },
+       {
+        "kind": "part",
+        "title": "Vészmadár",
+        "label": "g)"
+       },
+       {
+        "kind": "part",
+        "title": "Vadászdal",
+        "label": "h)"
+       },
+       {
+        "kind": "part",
+        "title": "Búcsú",
+        "label": "i)"
+       }
+      ],
+      "time": "1:34",
+      "about": [
+       "Schumannt bosszantotta, amikor romantikusnak nevezték, pedig a műsorvezető szerint ízig-vérig romantikus volt, és különösen jól tudott az emberi lélekre hatni."
+      ],
+      "starts_at": "2026-12-22T01:34:48+01:00",
+      "ends_at": "2026-12-22T01:59:36+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "group",
+      "time": "2:01",
+      "time_end": "3:16",
+      "credits": [
+       {
+        "role": "conductor",
+        "name": "Franz Welser-Möst"
+       }
+      ],
+      "items": [
+       {
+        "kind": "work",
+        "composers": [
+         {
+          "name": "Wolfgang Amadeus Mozart",
+          "years": "1756-1791"
+         }
+        ],
+        "catalogue": "K. 504",
+        "title": "D-dúr (Prágai) szimfónia",
+        "composed": "1786",
+        "about": [
+         "Mozart a nagy bécsi zongoraversenyek éveiben alig írt szimfóniát, valószínűleg azért, mert a zongoraversenyekkel jobban keresett; a művet 1786-ban írta, és feltehetően egy prágai út ihlette."
+        ],
+        "starts_at": "2026-12-22T02:01:09+01:00",
+        "ends_at": "2026-12-22T02:33:01+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "work",
+        "composers": [
+         {
+          "name": "Pjotr Csajkovszkij",
+          "years": "1840-1893"
+         }
+        ],
+        "catalogue": "op. 74",
+        "title": "VI. (Patetikus) szimfónia",
+        "time": "2:33",
+        "about": [
+         "A műsorvezető megjegyezte, hogy a harmadik tétel után a közönség rendszerint nem bír magával, és állva tapsol."
+        ],
+        "starts_at": "2026-12-22T02:33:16+01:00",
+        "ends_at": "2026-12-22T03:16:11+01:00",
+        "time_from": "sound"
+       }
+      ],
+      "event": {
+       "place": "London, Royal Albert Hall",
+       "date": "2025. szeptember 9."
+      },
+      "title": "A Bécsi Filharmonikusok hangversenye",
+      "album": "A Bécsi Filharmonikusok hangversenye"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Wolfgang Amadeus Mozart",
+        "years": "1756-1791"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Russell Braun",
+        "as": "bariton"
+       },
+       {
+        "role": "performer",
+        "name": "Kanadai Operatársaság Zenekara",
+        "ensemble": true
+       },
+       {
+        "role": "conductor",
+        "name": "Richard Bradshaw"
+       }
+      ],
+      "title": "A Varázsfuvola – Papageno áriája II. felv.",
+      "time": "3:16",
+      "about": [
+       "Az opera 1791-es bécsi ősbemutatóján Papagenót Schikaneder játszotta, az Éj királynőjét pedig Mozart sógornője, Josepha Hofer alakította."
+      ],
+      "starts_at": "2026-12-22T03:16:30+01:00",
+      "ends_at": "2026-12-22T03:20:41+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Edward Elgar",
+        "years": "1857-1934"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Londoni Királyi Akadémia Rézfúvós Szólistái",
+        "ensemble": true
+       }
+      ],
+      "catalogue": "op. 87",
+      "title": "Severn – szvit",
+      "time": "3:21",
+      "about": [
+       "Elgar idős korára elfordult a zenei élettől, nem járt hangversenyekre, és azt mondta, inkább krikettről vagy lóversenyről beszélget."
+      ],
+      "starts_at": "2026-12-22T03:21:01+01:00",
+      "ends_at": "2026-12-22T03:37:10+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Paul Lewis",
+        "as": "zongora"
+       }
+      ],
+      "composers": [
+       {
+        "name": "Johannes Brahms",
+        "years": "1833-1897"
+       }
+      ],
+      "catalogue": "op. 10",
+      "title": "Négy ballada",
+      "items": [
+       {
+        "kind": "part",
+        "title": "d-moll",
+        "label": "a)"
+       },
+       {
+        "kind": "part",
+        "title": "D-dúr",
+        "label": "b)"
+       },
+       {
+        "kind": "part",
+        "title": "h-moll",
+        "label": "c)"
+       },
+       {
+        "kind": "part",
+        "title": "H-dúr",
+        "label": "d)"
+       }
+      ],
+      "time": "3:37",
+      "about": [
+       "A műsorvezető skót balladáknak nevezte a darabokat: az első Herder népdalgyűjteményének egyik balladáját dolgozza fel, a negyedik pedig Schumann költői világát idézi."
+      ],
+      "starts_at": "2026-12-22T03:37:30+01:00",
+      "ends_at": "2026-12-22T03:59:36+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Carl Nielsen",
+        "years": "1865-1931"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Silvia Marcovici"
+       },
+       {
+        "role": "performer",
+        "name": "Francia Nemzeti Zenekar",
+        "ensemble": true
+       },
+       {
+        "role": "conductor",
+        "name": "Osmo Vänskä"
+       }
+      ],
+      "catalogue": "op. 33",
+      "title": "Hegedűverseny",
+      "time": "4:01",
+      "composed": "1911",
+      "about": [
+       "Nielsen 1911-ben írta meg egyetlen hegedűversenyét, Trollhaugenben, Grieg özvegyének meghívására, a zeneszerző egykori komponálóházában; saját megfogalmazása szerint hatásos, népszerű és virtuóz, de nem felszínes művet akart."
+      ],
+      "starts_at": "2026-12-22T04:01:07+01:00",
+      "ends_at": "2026-12-22T04:38:10+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Richard Strauss",
+        "years": "1864-1949"
+       }
+      ],
+      "title": "Négy utolsó ének",
+      "items": [
+       {
+        "kind": "part",
+        "title": "Tavasz",
+        "label": "a)"
+       },
+       {
+        "kind": "part",
+        "title": "Szeptember",
+        "label": "b)"
+       },
+       {
+        "kind": "part",
+        "credits": [
+         {
+          "role": "author",
+          "name": "Hermann Hesse",
+          "as": "versei"
+         }
+        ],
+        "title": "Lefekvés előtt",
+        "label": "c)"
+       },
+       {
+        "kind": "part",
+        "credits": [
+         {
+          "role": "performer",
+          "name": "Ragnhild Heiland Sørensen",
+          "as": "szoprán"
+         },
+         {
+          "role": "performer",
+          "name": "Norvég Rádió Zenekara",
+          "ensemble": true
+         },
+         {
+          "role": "conductor",
+          "name": "Milan Horvat"
+         },
+         {
+          "role": "author",
+          "name": "Joseph von Eichendorff",
+          "as": "verse"
+         }
+        ],
+        "title": "Alkony",
+        "label": "d)"
+       }
+      ],
+      "time": "4:38",
+      "about": [
+       "A műsorvezető szerint a mű londoni bemutatóján Kirsten Flagstad közreműködött, Wilhelm Furtwängler vezényletével."
+      ],
+      "starts_at": "2026-12-22T04:38:30+01:00",
+      "ends_at": "2026-12-22T05:00:41+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Toivo Kuula",
+        "years": "1883-1918"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Finn Rádió Szimfonikus Zenekara",
+        "ensemble": true
+       },
+       {
+        "role": "conductor",
+        "name": "George de Godzinsky"
+       }
+      ],
+      "catalogue": "op. 13",
+      "title": "Ünnepi induló",
+      "time": "5:01",
+      "about": [
+       "Kuuláról azt mondták, hogy középszerű hegedűs volt, és kevéssé ismerte a zeneelméletet; Sibelius növendékeként gyakran került szembe mesterével."
+      ],
+      "starts_at": "2026-12-22T05:01:01+01:00",
+      "ends_at": "2026-12-22T05:09:52+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Jean Barrière",
+        "years": "1705-1747"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Fouquet Duó",
+        "ensemble": true
+       }
+      ],
+      "catalogue": "no. 10",
+      "title": "G-dúr szonáta",
+      "time": "5:10",
+      "starts_at": "2026-12-22T05:10:08+01:00",
+      "ends_at": "2026-12-22T05:19:17+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Boris Papandopulo",
+        "years": "1906-1991"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Dubrovniki Szimfonikus Zenekar",
+        "ensemble": true
+       },
+       {
+        "role": "conductor",
+        "name": "Valentin Egel"
+       }
+      ],
+      "title": "Hommage à Sorkočević",
+      "time": "5:19",
+      "about": [
+       "Papandopulo több mint kétszáz művet írt, köztük színpadi, zenekari és kamarazenei darabokat; Splitben, Rijekában, Szarajevóban, majd Zágrábban dolgozott."
+      ],
+      "starts_at": "2026-12-22T05:19:37+01:00",
+      "ends_at": "2026-12-22T05:30:51+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Erik Satie",
+        "years": "1866-1925"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Kolacny Zongoraduó",
+        "ensemble": true
+       }
+      ],
+      "title": "A bolondos szépség",
+      "time": "5:31",
+      "about": [
+       "Satie a Montmartre lokáljaiban zongorázott, később a francia zene egyik híres alakja lett; a róla szóló leírások különösen rendetlen emberként említik."
+      ],
+      "starts_at": "2026-12-22T05:31:11+01:00",
+      "ends_at": "2026-12-22T05:39:09+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Gioachino Rossini",
+        "years": "1792-1868"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Canberrai Fafúvós Szólisták",
+        "ensemble": true
+       }
+      ],
+      "title": "F-dúr kvartett",
+      "time": "5:39",
+      "starts_at": "2026-12-22T05:39:30+01:00",
+      "ends_at": "2026-12-22T05:50:35+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Chiara Margarita Cozzolani",
+        "years": "1602-cca.1678"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Cappella Artemisia",
+        "ensemble": true
+       },
+       {
+        "role": "conductor",
+        "name": "Candace Smith"
+       }
+      ],
+      "title": "Laudate pueri",
+      "time": "5:50",
+      "note": "Motetta",
+      "starts_at": "2026-12-22T05:50:55+01:00",
+      "ends_at": "2026-12-22T06:00:02+01:00",
+      "time_from": "sound"
+     }
+    ]
+   }
+  },
+  {
+   "id": 175,
+   "starts_at": "2027-01-01T10:15:00+00:00",
+   "ends_at": "2027-01-01T12:46:00+00:00",
+   "title": "A Bécsi Filharmonikusok Újévi hangversenye - Kapcsoljuk a bécsi Musikvereint",
+   "recognised": true,
+   "form": {
+    "schema": 1,
+    "layout": "concert",
+    "title": "A Bécsi Filharmonikusok Újévi hangversenye",
+    "about": [
+     "Kapcsoljuk a bécsi Musikvereint"
+    ],
+    "credits": [
+     {
+      "role": "performer",
+      "name": "Bécsi Filharmonikusok",
+      "ensemble": true
+     },
+     {
+      "role": "conductor",
+      "name": "Tugan Szohijev"
+     },
+     {
+      "role": "performer",
+      "name": "Bécsi Leánykar"
+     }
+    ],
+    "items": [
+     {
+      "kind": "group",
+      "composers": [
+       {
+        "name": "Josef Strauss"
+       }
+      ],
+      "items": [
+       {
+        "kind": "work",
+        "title": "Hazafias induló o. op.",
+        "label": "a)",
+        "starts_at": "2027-01-01T11:18:06+01:00",
+        "ends_at": "2027-01-01T11:21:49+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "work",
+        "catalogue": "op. 212",
+        "title": "Delíriumok – keringő",
+        "label": "b)",
+        "starts_at": "2027-01-01T11:22:09+01:00",
+        "ends_at": "2027-01-01T11:31:31+01:00",
+        "time_from": "sound"
+       }
+      ],
+      "number": "1"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Eduard Strauss"
+       }
+      ],
+      "catalogue": "op. 159",
+      "title": "Ki mint vet, úgy arat – gyorspolka",
+      "number": "2",
+      "starts_at": "2027-01-01T11:31:52+01:00",
+      "ends_at": "2027-01-01T11:34:01+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Johann Strauss"
+       }
+      ],
+      "catalogue": "op. 316",
+      "title": "Művészélet – keringő",
+      "number": "3",
+      "starts_at": "2027-01-01T11:35:24+01:00",
+      "ends_at": "2027-01-01T11:45:19+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Josef Strauss"
+       }
+      ],
+      "catalogue": "op. 133",
+      "title": "Szünidei utazások – gyorspolka",
+      "number": "4",
+      "starts_at": "2027-01-01T11:45:35+01:00",
+      "ends_at": "2027-01-01T11:48:14+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Johann Sebastian Bach"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Bécsi Filharmonikusok"
+       },
+       {
+        "role": "conductor",
+        "name": "Claudio Abbado"
+       },
+       {
+        "role": "performer",
+        "name": "Anton Webern",
+        "as": "hangszerelte"
+       }
+      ],
+      "title": "Hat szólamú ricercar a Zenei áldozatból",
+      "starts_at": "2027-01-01T11:51:51+01:00",
+      "ends_at": "2027-01-01T11:55:01+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Claude Debussy"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Bécsi Filharmonikusok"
+       },
+       {
+        "role": "conductor",
+        "name": "Lorin Maazel"
+       }
+      ],
+      "title": "Felhők – részlet a Noktürnökből",
+      "starts_at": "2027-01-01T11:56:43+01:00",
+      "ends_at": "2027-01-01T11:59:09+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Wolfgang Amadeus Mozart"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Vili Boszkowski",
+        "as": "hegedű"
+       },
+       {
+        "role": "performer",
+        "name": "Lili Krausz",
+        "as": "zongora"
+       }
+      ],
+      "title": "G-dúr szonáta, K. 301 – első tétel",
+      "starts_at": "2027-01-01T12:01:55+01:00",
+      "ends_at": "2027-01-01T12:04:22+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Arthur Honegger"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Oslói Filharmonikusok"
+       },
+       {
+        "role": "conductor",
+        "name": "Mariss Jansons"
+       }
+      ],
+      "title": "Pacific 231 – részlet",
+      "starts_at": "2027-01-01T12:06:13+01:00",
+      "ends_at": "2027-01-01T12:09:02+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Joseph Hellmesberger"
+       }
+      ],
+      "title": "Ördögi tánc",
+      "number": "5",
+      "starts_at": "2027-01-01T12:17:43+01:00",
+      "ends_at": "2027-01-01T12:23:09+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Johann Strauss"
+       }
+      ],
+      "catalogue": "op. 418",
+      "title": "Kincskeringő",
+      "number": "6",
+      "starts_at": "2027-01-01T12:23:30+01:00",
+      "ends_at": "2027-01-01T12:31:06+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "group",
+      "composers": [
+       {
+        "name": "Johann Strauss"
+       }
+      ],
+      "items": [
+       {
+        "kind": "work",
+        "composers": [
+         {
+          "name": "Helmuth Froschauer"
+         }
+        ],
+        "credits": [
+         {
+          "role": "author",
+          "name": "Ismeretlen szerző",
+          "as": "szövegére"
+         }
+        ],
+        "catalogue": "op. 372",
+        "title": "Kérem szépen! – francia polka",
+        "label": "a)",
+        "starts_at": "2027-01-01T12:32:38+01:00",
+        "ends_at": "2027-01-01T12:38:04+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "work",
+        "composers": [
+         {
+          "name": "Wolfgang Dörner"
+         }
+        ],
+        "credits": [
+         {
+          "role": "performer",
+          "name": "kórus",
+          "ensemble": true
+         },
+         {
+          "role": "author",
+          "name": "Tina Breckwoldt",
+          "as": "szövegére"
+         }
+        ],
+        "catalogue": "op. 319",
+        "title": "Könnyű vér – gyorspolka",
+        "label": "b)",
+        "starts_at": "2027-01-01T12:38:28+01:00",
+        "ends_at": "2027-01-01T12:41:22+01:00",
+        "time_from": "sound"
+       }
+      ],
+      "number": "7"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Cécile Chaminade"
+       },
+       {
+        "name": "Wolfgang Dörner"
+       }
+      ],
+      "catalogue": "op. 37/4",
+      "title": "Callirhoë – balletzene a szimfonikus szvitből",
+      "number": "8",
+      "starts_at": "2027-01-01T12:43:02+01:00",
+      "ends_at": "2027-01-01T12:45:28+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "group",
+      "composers": [
+       {
+        "name": "Johann Strauss"
+       }
+      ],
+      "items": [
+       {
+        "kind": "work",
+        "catalogue": "op. 257",
+        "title": "Perpetuum mobile – zenei tréfa",
+        "label": "a)",
+        "starts_at": "2027-01-01T12:45:40+01:00",
+        "ends_at": "2027-01-01T12:48:29+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "work",
+        "catalogue": "op. 75",
+        "title": "Zsófia-négyes",
+        "label": "b)",
+        "starts_at": "2027-01-01T12:49:04+01:00",
+        "ends_at": "2027-01-01T12:54:19+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "work",
+        "composers": [
+         {
+          "name": "Josef Strauss"
+         }
+        ],
+        "title": "Pizzicato-polka",
+        "label": "c)",
+        "starts_at": "2027-01-01T12:55:45+01:00",
+        "ends_at": "2027-01-01T12:58:34+01:00",
+        "time_from": "sound"
+       }
+      ],
+      "number": "9"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Pjotr Csajkovszkij"
+       }
+      ],
+      "title": "Csipkerózsika – Keringő",
+      "number": "10",
+      "starts_at": "2027-01-01T12:58:53+01:00",
+      "ends_at": "2027-01-01T13:03:59+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Philipp Fahrbach"
+       }
+      ],
+      "catalogue": "op. 149",
+      "title": "Gólyacsőr-galopp",
+      "number": "11",
+      "starts_at": "2027-01-01T13:04:22+01:00",
+      "ends_at": "2027-01-01T13:07:00+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "group",
+      "composers": [
+       {
+        "name": "Josef Strauss"
+       }
+      ],
+      "items": [
+       {
+        "kind": "work",
+        "catalogue": "op. 216",
+        "title": "Móka-polka – gyorspolka",
+        "label": "a)",
+        "starts_at": "2027-01-01T13:08:32+01:00",
+        "ends_at": "2027-01-01T13:10:26+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "work",
+        "catalogue": "op. 263",
+        "title": "Életem csupa szerelem és jókedv! – keringő",
+        "label": "b)",
+        "starts_at": "2027-01-01T13:10:44+01:00",
+        "ends_at": "2027-01-01T13:17:56+01:00",
+        "time_from": "sound"
+       }
+      ],
+      "number": "12"
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "Johann Strauss"
+       }
+      ],
+      "catalogue": "op. 332",
+      "title": "Éljen a magyar! – gyorspolka",
+      "number": "13",
+      "starts_at": "2027-01-01T13:18:17+01:00",
+      "ends_at": "2027-01-01T13:21:15+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "group",
+      "encore": true,
+      "composers": [
+       {
+        "name": "Johann Strauss"
+       }
+      ],
+      "items": [
+       {
+        "kind": "work",
+        "catalogue": "op. 281",
+        "title": "Kirándulóvonat – gyorspolka",
+        "label": "a)",
+        "starts_at": "2027-01-01T13:22:48+01:00",
+        "ends_at": "2027-01-01T13:25:26+01:00",
+        "time_from": "sound"
+       },
+       {
+        "kind": "work",
+        "catalogue": "op. 314",
+        "title": "Kék Duna-keringő",
+        "label": "b)",
+        "starts_at": "2027-01-01T13:26:14+01:00",
+        "ends_at": "2027-01-01T13:37:29+01:00",
+        "time_from": "sound"
+       }
+      ]
+     },
+     {
+      "kind": "work",
+      "composers": [
+       {
+        "name": "id. Johann Strauss"
+       }
+      ],
+      "catalogue": "op. 228",
+      "title": "Radetzky-induló",
+      "number": "2",
+      "starts_at": "2027-01-01T13:38:38+01:00",
+      "ends_at": "2027-01-01T13:42:03+01:00",
+      "time_from": "sound"
+     }
+    ]
+   }
+  },
+  {
+   "id": 9006,
+   "starts_at": "2026-12-22T15:04:00+01:00",
+   "ends_at": "2026-12-22T16:04:00+01:00",
+   "title": "Muzsikáló délután",
+   "recognised": true,
+   "form": {
+    "schema": 1,
+    "layout": "recordings",
+    "series": "Muzsikáló délután",
+    "credits": [
+     {
+      "role": "presenter",
+      "name": "Fellegi Lénárd"
+     },
+     {
+      "role": "editor",
+      "name": "Csík Gabriella",
+      "as": "zenei szerkesztő"
+     }
+    ],
+    "items": [
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Johann Sebastian Bach"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Angela Hewitt",
+        "as": "zongora"
+       },
+       {
+        "role": "performer",
+        "name": "Australian Chamber Orchestra"
+       },
+       {
+        "role": "conductor",
+        "name": "Richard Tognetti"
+       }
+      ],
+      "about": [
+       "Angela Hewitt Bach összes billentyűs művét rögzítette."
+      ],
+      "title": "Zongoraverseny Esz-dúr",
+      "catalogue": "BWV 1053",
+      "excerpt": "III. tétel",
+      "starts_at": "2026-12-22T15:04:51+01:00",
+      "ends_at": "2026-12-22T15:11:16+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Daniel-François-Esprit Auber"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Sumi Jo",
+        "as": "ének"
+       },
+       {
+        "role": "performer",
+        "name": "English Chamber Orchestra"
+       },
+       {
+        "role": "conductor",
+        "name": "Richard Bonynge"
+       }
+      ],
+      "title": "A fekete dominó",
+      "excerpt": "III. felvonásbeli ária",
+      "starts_at": "2026-12-22T15:11:38+01:00",
+      "ends_at": "2026-12-22T15:14:51+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Isaac Albéniz"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Csáki András",
+        "as": "gitár"
+       }
+      ],
+      "about": [
+       "A műsorvezető szerint Monda városában található Spanyolország egyik legrégebbi reneszánsz székesegyháza."
+      ],
+      "title": "Granada",
+      "note": "A Spanyol szvitből",
+      "starts_at": "2026-12-22T15:15:09+01:00",
+      "ends_at": "2026-12-22T15:19:51+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Joseph Haydn"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Filharmonia Hungarica"
+       },
+       {
+        "role": "conductor",
+        "name": "Doráti Antal"
+       }
+      ],
+      "about": [
+       "A műsorvezető elmondta, hogy Haydn a 104. szimfónia írásakor már tudta: nem fog több szimfóniát komponálni, amit a levelezése is tanúsítja."
+      ],
+      "title": "104. szimfónia D-dúr, „London”",
+      "excerpt": "IV. tétel, finálé",
+      "starts_at": "2026-12-22T15:20:15+01:00",
+      "ends_at": "2026-12-22T15:27:07+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Giacomo Puccini"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Esseni Filharmonikus Zenekar"
+       },
+       {
+        "role": "conductor",
+        "name": "Andrea Sanguinetti"
+       }
+      ],
+      "title": "Scherzo vonószenekarra",
+      "starts_at": "2026-12-22T15:28:40+01:00",
+      "ends_at": "2026-12-22T15:34:01+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Frédéric Chopin"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Edgar Moreau",
+        "as": "cselló"
+       },
+       {
+        "role": "performer",
+        "name": "David Kadouch",
+        "as": "zongora"
+       }
+      ],
+      "title": "g-moll csellószonáta",
+      "catalogue": "op. 65",
+      "excerpt": "IV. tétel, finálé",
+      "starts_at": "2026-12-22T15:35:03+01:00",
+      "ends_at": "2026-12-22T15:41:45+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Thomas Linley"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "The Pauley of Instruments"
+       },
+       {
+        "role": "conductor",
+        "name": "Paul Nicholson"
+       }
+      ],
+      "about": [
+       "Az opera Sevillában játszódik, 1775-ben mutatták be, és a premierjétől a 18. század végéig csak Londonban 256 előadást ért meg."
+      ],
+      "title": "A duenna",
+      "excerpt": "Nyitány",
+      "note": "Pasticcio opera",
+      "starts_at": "2026-12-22T15:42:08+01:00",
+      "ends_at": "2026-12-22T15:47:52+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Bartók Béla"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Ránki Dezső",
+        "as": "zongora"
+       }
+      ],
+      "title": "Három burleszk",
+      "catalogue": "op. 8c",
+      "excerpt": "II–III. darab",
+      "starts_at": "2026-12-22T15:48:37+01:00",
+      "ends_at": "2026-12-22T15:53:20+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Ignaz Josef Pleyel"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Szabó Péter",
+        "as": "cselló"
+       },
+       {
+        "role": "performer",
+        "name": "Erdődy Kamarazenekar"
+       },
+       {
+        "role": "leader",
+        "name": "Szefcsik Zsolt",
+        "as": "hangversenymester"
+       }
+      ],
+      "about": [
+       "Pleyel több mint negyven szimfóniát és hetven vonósnégyest komponált, emellett operákat is írt."
+      ],
+      "title": "Csellóverseny C-dúr",
+      "excerpt": "II. tétel",
+      "starts_at": "2026-12-22T15:54:11+01:00",
+      "ends_at": "2026-12-22T15:59:12+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Georg Friedrich Händel"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "The English Concert"
+       },
+       {
+        "role": "conductor",
+        "name": "Trevor Pinnock"
+       }
+      ],
+      "title": "Vízizene, F-dúr szvit",
+      "catalogue": "HWV 348",
+      "excerpt": "III. tétel",
+      "starts_at": "2026-12-22T16:00:29+01:00",
+      "ends_at": "2026-12-22T16:08:18+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Charles Gounod"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Elīna Garanča",
+        "as": "ének"
+       },
+       {
+        "role": "performer",
+        "name": "Bolognai Teatro Comunale Zenekara"
+       },
+       {
+        "role": "conductor",
+        "name": "Yves Abel"
+       }
+      ],
+      "unsure": true,
+      "title": "Sába királynője",
+      "excerpt": "A címszereplő III. felvonásbeli áriája",
+      "starts_at": "2026-12-22T16:09:19+01:00",
+      "ends_at": "2026-12-22T16:15:30+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Johann Joachim Quantz"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Emmanuel Pahud",
+        "as": "fuvola"
+       },
+       {
+        "role": "performer",
+        "name": "Potsdami Kamarazenekar"
+       }
+      ],
+      "title": "Fuvolaverseny G-dúr",
+      "excerpt": "III. tétel",
+      "starts_at": "2026-12-22T16:15:54+01:00",
+      "ends_at": "2026-12-22T16:20:18+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "François-Joseph Gossec"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "London Academy of Ancient Music"
+       },
+       {
+        "role": "performer",
+        "name": "London Academy of Ancient Music Choir"
+       },
+       {
+        "role": "conductor",
+        "name": "Christopher Hogwood"
+       }
+      ],
+      "title": "Karácsonyi szvit",
+      "starts_at": "2026-12-22T16:20:37+01:00",
+      "ends_at": "2026-12-22T16:26:34+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Franz Schubert"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Jandó Jenő",
+        "as": "zongora"
+       }
+      ],
+      "title": "Zenei pillanatok",
+      "catalogue": "D 780, op. 94",
+      "excerpt": "V. darab, f-moll",
+      "starts_at": "2026-12-22T16:26:51+01:00",
+      "ends_at": "2026-12-22T16:28:54+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "talk",
+      "time": "16:30",
+      "title": "Játék",
+      "about": [
+       "A hallgatóknak azt kellett kitalálniuk, hol tartották 1808. december 22-én a Beethoven-művek bemutatóját; a műsorvezető később közölte a helyes választ és a nyertesek nevét."
+      ],
+      "starts_at": "2026-12-22T16:33:18+01:00",
+      "ends_at": "2026-12-22T16:45:04+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Ludwig van Beethoven"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Milánói Scala Zenekara"
+       },
+       {
+        "role": "conductor",
+        "name": "Carlo Maria Giulini"
+       }
+      ],
+      "title": "6. szimfónia, „Pastorale”",
+      "excerpt": "Egy tétel",
+      "starts_at": "2026-12-22T16:33:39+01:00",
+      "ends_at": "2026-12-22T16:44:47+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Wolfgang Amadeus Mozart"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Farkas Gábor",
+        "as": "zongora"
+       }
+      ],
+      "title": "Zongoraszonáta C-dúr",
+      "catalogue": "K. 279",
+      "excerpt": "I. tétel",
+      "starts_at": "2026-12-22T16:45:17+01:00",
+      "ends_at": "2026-12-22T16:50:38+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Giacomo Puccini"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Kónya Sándor",
+        "as": "ének"
+       },
+       {
+        "role": "performer",
+        "name": "Maggio Musicale Fiorentino Zenekara"
+       },
+       {
+        "role": "conductor",
+        "name": "Antonio Votto"
+       }
+      ],
+      "title": "Bohémélet",
+      "excerpt": "Rodolfo I. felvonásbeli áriája",
+      "starts_at": "2026-12-22T16:51:03+01:00",
+      "ends_at": "2026-12-22T16:55:57+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Aaron Copland"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "New York-i Filharmonikus Zenekar"
+       }
+      ],
+      "title": "Színpadi zene",
+      "excerpt": "Tánctétel",
+      "starts_at": "2026-12-22T16:56:20+01:00",
+      "ends_at": "2026-12-22T16:59:47+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "news",
+      "time": "17:00",
+      "title": "Hírek. Időjárás"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Felix Mendelssohn-Bartholdy"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Rotterdami Filharmonikus Zenekar"
+       },
+       {
+        "role": "conductor",
+        "name": "Leif Segerstam"
+       }
+      ],
+      "unsure": true,
+      "title": "3. szimfónia, „Skót”",
+      "excerpt": "III. tétel",
+      "starts_at": "2026-12-22T17:06:00+01:00",
+      "ends_at": "2026-12-22T17:16:18+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Ludwig van Beethoven"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Claudio Arrau",
+        "as": "zongora"
+       }
+      ],
+      "title": "Zongoraszonáta Esz-dúr",
+      "catalogue": "op. 10 no. 3",
+      "excerpt": "I. tétel",
+      "starts_at": "2026-12-22T17:16:39+01:00",
+      "ends_at": "2026-12-22T17:23:50+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Johann Sebastian Bach"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Monteverdi Choir"
+       },
+       {
+        "role": "performer",
+        "name": "English Baroque Soloists"
+       },
+       {
+        "role": "conductor",
+        "name": "John Eliot Gardiner"
+       }
+      ],
+      "title": "Kantáta",
+      "catalogue": "BWV 136",
+      "excerpt": "Nyitókórus",
+      "starts_at": "2026-12-22T17:24:09+01:00",
+      "ends_at": "2026-12-22T17:28:21+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Franz Berwald"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Dán Nemzeti Szimfonikus Zenekar"
+       },
+       {
+        "role": "conductor",
+        "name": "Thomas Dausgaard"
+       }
+      ],
+      "about": [
+       "Berwald Berlinben ortopédiai és fizioterápiás klinikát nyitott, az általa feltalált eszközök közül pedig néhány még évtizedekkel a halála után is használatban volt; egy időre a komponálást is abbahagyta, majd visszatért hozzá."
+      ],
+      "title": "4. szimfónia",
+      "excerpt": "III. tétel",
+      "starts_at": "2026-12-22T17:29:19+01:00",
+      "ends_at": "2026-12-22T17:35:00+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Ruggiero Leoncavallo"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "José van Dam",
+        "as": "bariton"
+       },
+       {
+        "role": "performer",
+        "name": "Orchestre de la Suisse Romande"
+       },
+       {
+        "role": "conductor",
+        "name": "Marc Soustrot"
+       }
+      ],
+      "unsure": true,
+      "title": "Bajazzók",
+      "excerpt": "Prológus",
+      "starts_at": "2026-12-22T17:35:42+01:00",
+      "ends_at": "2026-12-22T17:43:41+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Niels Gade"
+       }
+      ],
+      "unsure": true,
+      "title": "Három hangkép",
+      "excerpt": "III. darab",
+      "starts_at": "2026-12-22T17:43:57+01:00",
+      "ends_at": "2026-12-22T17:48:32+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Leopold Mozart"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Liszt Ferenc Kamarazenekar"
+       },
+       {
+        "role": "leader",
+        "name": "Rolla János",
+        "as": "hangversenymester"
+       }
+      ],
+      "about": [
+       "A műsorvezető szerint a Gyermekszimfónia madárseregletet utánoz."
+      ],
+      "title": "Gyermekszimfónia",
+      "excerpt": "II–III. tétel",
+      "starts_at": "2026-12-22T17:48:49+01:00",
+      "ends_at": "2026-12-22T17:53:51+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "composers": [
+       {
+        "name": "Manuel de Falla"
+       }
+      ],
+      "credits": [
+       {
+        "role": "performer",
+        "name": "Alison Balsom",
+        "as": "trombita"
+       },
+       {
+        "role": "performer",
+        "name": "Göteborgi Szimfonikus Zenekar"
+       },
+       {
+        "role": "conductor",
+        "name": "Edward Gardner"
+       }
+      ],
+      "title": "Hét spanyol népdal",
+      "excerpt": "IV. Jota",
+      "note": "Luciano Berio átirata",
+      "starts_at": "2026-12-22T17:54:20+01:00",
+      "ends_at": "2026-12-22T17:57:23+01:00",
+      "time_from": "sound"
+     }
+    ],
+    "contact": [
+     "SMS: 06-30-303-0160",
+     "e-mail: muzsikalodelutan@radio.hu"
+    ]
+   }
+  },
+  {
+   "id": 9036,
+   "starts_at": "2026-12-16T19:00:00+01:00",
+   "ends_at": "2026-12-16T20:00:00+01:00",
+   "title": "Összhang - A Magyar Állami Operaház elmúlt tizenhat éve",
+   "recognised": true,
+   "form": {
+    "schema": 1,
+    "layout": "talk",
+    "series": "Összhang",
+    "title": "A Magyar Állami Operaház elmúlt tizenhat éve",
+    "subtitle": "a zenei élet aktualitásai",
+    "credits": [
+     {
+      "role": "presenter",
+      "name": "Madarász Zsolt",
+      "as": "szerkesztő-műsorvezető"
+     },
+     {
+      "role": "guest",
+      "name": "Kondor Kata",
+      "as": "kritikus"
+     },
+     {
+      "role": "guest",
+      "name": "Fáy Miklós",
+      "as": "kritikus"
+     },
+     {
+      "role": "engineer",
+      "name": "Mátyus Ottó"
+     },
+     {
+      "role": "engineer",
+      "name": "Molnár Endre"
+     }
+    ],
+    "repeat": "Ism. holnap, 11.30",
+    "items": [
+     {
+      "kind": "talk",
+      "from": "speech",
+      "title": "Az elmúlt tizenhat év mérlege",
+      "starts_at": "2026-12-16T19:00:00+01:00",
+      "ends_at": "2026-12-16T19:05:26+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "title": "Rendezések és repertoár",
+      "starts_at": "2026-12-16T19:05:36+01:00",
+      "ends_at": "2026-12-16T19:08:32+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "title": "Társulat, vendégénekesek és az Opera Stúdió",
+      "starts_at": "2026-12-16T19:10:26+01:00",
+      "ends_at": "2026-12-16T19:15:01+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "title": "Karmesterek és művészeti vezetés",
+      "starts_at": "2026-12-16T19:16:59+01:00",
+      "ends_at": "2026-12-16T19:18:51+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "title": "Játszóhelyek, közönség és az Opera láthatósága",
+      "starts_at": "2026-12-16T19:18:51+01:00",
+      "ends_at": "2026-12-16T19:22:19+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "title": "Sztárénekesek és jegyárak",
+      "starts_at": "2026-12-16T19:22:29+01:00",
+      "ends_at": "2026-12-16T19:22:50+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "title": "A jegyárak megfizethetősége",
+      "starts_at": "2026-12-16T19:22:59+01:00",
+      "ends_at": "2026-12-16T19:24:14+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "title": "Az új vezető feladatai",
+      "starts_at": "2026-12-16T19:26:14+01:00",
+      "ends_at": "2026-12-16T19:27:45+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "title": "Fiatal énekesek ajánlása",
+      "starts_at": "2026-12-16T19:27:45+01:00",
+      "ends_at": "2026-12-16T19:29:26+01:00",
+      "time_from": "speech"
+     }
+    ],
+    "about": [
+     "A beszélgetés Ókovács Szilveszter csaknem tizenhat éves operaházi vezetésének eredményeit és vitatott döntéseit, valamint az intézmény jövőjének fontos feladatait járja körül."
+    ]
+   }
+  },
+  {
+   "id": 9007,
+   "starts_at": "2026-12-22T12:05:00+01:00",
+   "ends_at": "2026-12-22T13:05:00+01:00",
+   "title": "Népzene itthonról - Karácsonyi népénekek",
+   "recognised": true,
+   "form": {
+    "schema": 1,
+    "layout": "talk",
+    "series": "Népzene itthonról",
+    "title": "Karácsonyi népénekek",
+    "about": [
+     "Az Ó, szép fényes hajnalcsillag című lemez Bereczky János magyar népi karácsonyi énekgyűjteményének CD-mellékleteként jelent meg 2006-ban, Korpás Éva énekes előadásában, Balogh Kálmán cimbalomkíséretével. Ma erről az albumról válogatunk."
+    ],
+    "items": [
+     {
+      "kind": "work",
+      "from": "speech",
+      "title": "Ó, szép fényes hajnalcsillag",
+      "starts_at": "2026-12-22T12:06:59+01:00",
+      "ends_at": "2026-12-22T12:08:04+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "title": "Ó, gyönyörűséges szent éjszaka",
+      "starts_at": "2026-12-22T12:08:10+01:00",
+      "ends_at": "2026-12-22T12:14:02+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "about": [
+       "A karácsonyi néphagyományban a kereszténység előtti téli napfordulós hiedelmek és a keresztény hitvilág liturgiája keveredik."
+      ],
+      "title": "A karácsony ünnepének története és néphagyománya",
+      "starts_at": "2026-12-22T12:14:02+01:00",
+      "ends_at": "2026-12-22T12:15:17+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "title": "Nagykarácsony éjszakáján",
+      "starts_at": "2026-12-22T12:15:17+01:00",
+      "ends_at": "2026-12-22T12:19:31+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "about": [
+       "A műsorvezető szerint a mai pedálos cimbalom a 19. század végén, Schunda Vencel József újításainak köszönhetően alakult ki Budapesten."
+      ],
+      "title": "A cimbalom története",
+      "starts_at": "2026-12-22T12:19:31+01:00",
+      "ends_at": "2026-12-22T12:20:38+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "unsure": true,
+      "title": "Gyertek, menjünk vendégségbe",
+      "starts_at": "2026-12-22T12:20:38+01:00",
+      "ends_at": "2026-12-22T12:21:19+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "title": "Mostan kinyílt",
+      "starts_at": "2026-12-22T12:21:26+01:00",
+      "ends_at": "2026-12-22T12:24:45+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "about": [
+       "A szeretet nem magától értetődő érzelem: a felolvasott apostoli idézet türelemként, jóságként és a rossz elviseléseként írja le."
+      ],
+      "title": "Pál apostol szeretethimnusza",
+      "starts_at": "2026-12-22T12:24:45+01:00",
+      "ends_at": "2026-12-22T12:25:42+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "talk",
+      "from": "speech",
+      "about": [
+       "A hagyomány kilenc angyali kart különböztet meg, köztük az emberek mellett álló őrangyalokat és az üzeneteket közvetítő arkangyalokat."
+      ],
+      "title": "Az angyalok rendje és feladata",
+      "starts_at": "2026-12-22T12:31:20+01:00",
+      "ends_at": "2026-12-22T12:32:16+01:00",
+      "time_from": "speech"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "unsure": true,
+      "title": "Vígadjatok, pásztorok",
+      "starts_at": "2026-12-22T12:32:16+01:00",
+      "ends_at": "2026-12-22T12:32:46+01:00",
+      "time_from": "sound"
+     },
+     {
+      "kind": "work",
+      "from": "speech",
+      "unsure": true,
+      "title": "Az édesanyja, Mária",
+      "starts_at": "2026-12-22T12:33:06+01:00",
+      "ends_at": "2026-12-22T12:34:41+01:00",
+      "time_from": "sound"
+     }
+    ],
+    "credits": [
+     {
+      "role": "presenter",
+      "name": "Balog Éva"
+     },
+     {
+      "role": "editor",
+      "name": "Libor Endre"
+     },
+     {
+      "role": "engineer",
+      "name": "Pénzes Géza"
+     },
+     {
+      "role": "performer",
+      "name": "Korpás Éva",
+      "as": "ének"
+     },
+     {
+      "role": "performer",
+      "name": "Balogh Kálmán",
+      "as": "cimbalom"
+     }
+    ],
+    "album": "Ó, szép fényes hajnalcsillag"
+   }
+  }
+ ]
+}
