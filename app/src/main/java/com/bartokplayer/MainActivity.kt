@@ -161,6 +161,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -170,6 +171,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.math.abs
@@ -546,6 +548,14 @@ class MainActivity : ComponentActivity() {
                                     isBuffering = state == Player.STATE_BUFFERING
                                 }
 
+                                // The service can move the window by itself: past the end of a long
+                                // one, or back to the start of a starred piece.
+                                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                                    val extras = mediaItem?.mediaMetadata?.extras ?: return
+                                    isLive = extras.getBoolean(PlaybackService.KEY_IS_LIVE, true)
+                                    windowStartMs = extras.getLong(PlaybackService.KEY_WINDOW_START, 0L)
+                                }
+
                                 override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
                                     val extras = mediaMetadata.extras ?: return
                                     isLive = extras.getBoolean(PlaybackService.KEY_IS_LIVE, true)
@@ -653,6 +663,19 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                val scope = rememberCoroutineScope()
+                // A piece starred on air has no end yet. Its programme may know it by now; if not, the
+                // piece plays to the end of the programme at most.
+                suspend fun endOf(fav: Favorite): Long {
+                    if (fav.endMs > fav.startMs) return fav.endMs
+                    val program = fav.program ?: return 0L
+                    val known = withTimeoutOrNull(3_000L) {
+                        loadRecognised(program.startMs)
+                        programsForDay(program.startMs).firstOrNull { FavoriteWorks.isIn(fav, it) }
+                            ?.let { FavoriteWorks.endOf(fav, withRecognised(it)) }
+                    }
+                    return known ?: program.endMs
+                }
                 val starredWorks = remember {
                     object : StarredWorks {
                         override val all get() = favorites
@@ -790,7 +813,7 @@ class MainActivity : ComponentActivity() {
                                 if (resumeMs > 0L) {
                                     windowStartMs = resumeMs
                                     playheadMs = resumeMs
-                                    sendTimeTravel(resumeMs)
+                                    sendTimeTravel(resumeMs, seek = true)
                                 } else {
                                     isLive = true
                                     clearArchiveResume()
@@ -840,6 +863,15 @@ class MainActivity : ComponentActivity() {
                         playheadMs = startMs
                         sendTimeTravel(startMs)
                     },
+                    onPlayFavorite = { fav ->
+                        scope.launch {
+                            val endMs = if (fav.program == null) 0L else endOf(fav)
+                            isLive = false
+                            windowStartMs = fav.startMs
+                            playheadMs = fav.startMs
+                            sendTimeTravel(fav.startMs, endMs)
+                        }
+                    },
                     onGoLive = {
                         isLive = true
                         clearArchiveResume()
@@ -859,7 +891,7 @@ class MainActivity : ComponentActivity() {
                             isLive = false
                             windowStartMs = target
                             playheadMs = target
-                            sendTimeTravel(target)
+                            sendTimeTravel(target, seek = true)
                         }
                     },
                     resumeArchive = resumeArchive,
@@ -992,11 +1024,18 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** Jump playback to an absolute wall-clock time (epoch ms) in the AOD archive. */
-    private fun sendTimeTravel(startMs: Long) {
+    /**
+     * Jump playback to an absolute wall-clock time (epoch ms) in the AOD archive, to play only up to
+     * [endMs] if that is set. A [seek] stays within such a piece.
+     */
+    private fun sendTimeTravel(startMs: Long, endMs: Long = 0L, seek: Boolean = false) {
         mediaController?.sendCustomCommand(
             SessionCommand(PlaybackService.CMD_TIME_TRAVEL, Bundle.EMPTY),
-            Bundle().apply { putLong(PlaybackService.KEY_START_MS, startMs) }
+            Bundle().apply {
+                putLong(PlaybackService.KEY_START_MS, startMs)
+                putLong(PlaybackService.KEY_END_MS, endMs)
+                putBoolean(PlaybackService.KEY_SEEK, seek)
+            }
         )
     }
 
@@ -1146,6 +1185,7 @@ fun BartokPlayerScreen(
     favorites: List<Favorite>,
     isFavorite: (ProgramInfo) -> Boolean,
     onToggleFavorite: (ProgramInfo) -> Unit,
+    onPlayFavorite: (Favorite) -> Unit,
     onRemoveFavorite: (Favorite) -> Unit,
     onRestoreFavorite: (Favorite) -> Unit,
     onShareFavorite: (Favorite) -> Unit
@@ -1314,7 +1354,7 @@ fun BartokPlayerScreen(
             FavoritesScreen(
                 favorites = favorites,
                 nowMs = nowMs,
-                onPlay = { fav -> showFavorites = false; onTimeTravel(fav.startMs) },
+                onPlay = { fav -> showFavorites = false; onPlayFavorite(fav) },
                 onRemove = onRemoveFavorite,
                 onRestore = onRestoreFavorite,
                 onShare = onShareFavorite,

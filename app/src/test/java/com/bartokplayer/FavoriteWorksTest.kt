@@ -59,6 +59,14 @@ class FavoriteWorksTest {
     }
 
     @Test
+    fun `the end of a work starred on air is known once the next one starts`() {
+        val fav = FavoriteWorks.create(program(listOf(brahms), finished = false), at(25))!!
+        assertNull(FavoriteWorks.endOf(fav, program(listOf(brahms), finished = false)))
+        val next = Separator(at(34), "Liszt: Haláltánc")
+        assertEquals(at(34), FavoriteWorks.endOf(fav, program(listOf(brahms, next), finished = false)))
+    }
+
+    @Test
     fun `a work missing from the complete list stays as it was saved`() {
         val fav = FavoriteWorks.create(program(listOf(schubert, brahms), finished = false), at(25))!!
         assertEquals(listOf(fav.copy(settled = true)), FavoriteWorks.settle(listOf(fav), listOf(program(listOf(schubert)))))

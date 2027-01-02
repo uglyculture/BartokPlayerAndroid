@@ -91,6 +91,11 @@ object FavoriteWorks {
         return here.mapNotNull { fav -> find(fav, separators)?.let { it.startMs to fav } }.toMap()
     }
 
+    /** Where [favorite] ends by what is known of [program] now; null if it isn't known. */
+    fun endOf(favorite: Favorite, program: ProgramInfo): Long? =
+        find(favorite, DescriptionTimes.parse(program).separators)
+            ?.let { create(program, it.startMs) }?.endMs?.takeIf { it > favorite.startMs }
+
     /** [favorites] with the final times and names of those whose programme in [programs] is complete by now. */
     fun settle(favorites: List<Favorite>, programs: List<ProgramInfo>): List<Favorite> {
         val finished = programs.filter { it.recognisedAll }
