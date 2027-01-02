@@ -10,16 +10,27 @@ import java.io.FileNotFoundException
 import java.util.concurrent.Executors
 
 /**
- * A starred program airing — a specific broadcast the user can replay from the archive.
+ * A starred program airing — a specific broadcast the user can replay from the archive — or, if
+ * [program] is set, one subprogramme of it (see [FavoriteWorks]).
  * [description] is the schedule's text for it (presenter, works played). null means "not known
  * yet": favorites saved before descriptions were stored get it filled in from that day's schedule.
+ * [endMs] is 0 when the end of a subprogramme isn't known yet.
  */
 data class Favorite(
     val title: String,
     val startMs: Long,
     val endMs: Long,
-    val description: String? = null
-)
+    val description: String? = null,
+    /** The programme a subprogramme belongs to; null when this is a whole programme. */
+    val program: Program? = null,
+    /** Whether a subprogramme's times come from the complete list of its programme. */
+    val settled: Boolean = false
+) {
+    data class Program(val title: String, val startMs: Long, val endMs: Long)
+
+    /** The identity everywhere. The first subprogramme can start together with its programme. */
+    val key: String get() = (if (program == null) "p" else "w") + startMs
+}
 
 /**
  * Persists favorites as a JSON array in `files/favorites.json`. Not SharedPreferences: with
@@ -53,8 +64,7 @@ object FavoritesStore {
                 if (write(file, legacy)) prefs.edit().remove(LEGACY_KEY).apply()
             }
         }
-        // Start time is the identity everywhere (toggle, remove, list keys); keep it unique.
-        return favorites.distinctBy { it.startMs }.sortedByDescending { it.startMs }
+        return favorites.distinctBy { it.key }.sortedByDescending { it.startMs }
     }
 
     fun save(context: Context, favorites: List<Favorite>) {
@@ -80,7 +90,7 @@ object FavoritesStore {
         }
     }
 
-    private fun encode(favorites: List<Favorite>): String {
+    internal fun encode(favorites: List<Favorite>): String {
         val array = JSONArray()
         favorites.forEach { f ->
             array.put(JSONObject().apply {
@@ -88,12 +98,16 @@ object FavoritesStore {
                 put("start", f.startMs)
                 put("end", f.endMs)
                 if (f.description != null) put("description", f.description)
+                f.program?.let {
+                    put("program", JSONObject().put("title", it.title).put("start", it.startMs).put("end", it.endMs))
+                    put("settled", f.settled)
+                }
             })
         }
         return array.toString()
     }
 
-    private fun decode(json: String): List<Favorite> {
+    internal fun decode(json: String): List<Favorite> {
         val array = JSONArray(json)
         return (0 until array.length()).mapNotNull { i ->
             val o = array.optJSONObject(i) ?: return@mapNotNull null
@@ -101,7 +115,11 @@ object FavoritesStore {
                 title = o.optString("title"),
                 startMs = o.optLong("start").takeIf { it > 0L } ?: return@mapNotNull null,
                 endMs = o.optLong("end"),
-                description = if (o.has("description")) o.optString("description") else null
+                description = if (o.has("description")) o.optString("description") else null,
+                program = o.optJSONObject("program")?.let {
+                    Favorite.Program(it.optString("title"), it.optLong("start"), it.optLong("end"))
+                },
+                settled = o.optBoolean("settled")
             )
         }
     }

@@ -58,6 +58,8 @@ class PlaybackService : MediaSessionService() {
         const val CMD_GO_LIVE = "com.bartokplayer.GO_LIVE"
         // Bundle keys.
         const val KEY_START_MS = "startMs"        // TIME_TRAVEL arg: absolute epoch ms to start from
+        const val KEY_END_MS = "endMs"            // TIME_TRAVEL arg: play only up to here, then pause
+        const val KEY_SEEK = "seek"               // TIME_TRAVEL arg: a step or resume, not a new choice
         const val KEY_IS_LIVE = "isLive"          // MediaMetadata extra: live vs AOD
         const val KEY_WINDOW_START = "windowStartMs" // MediaMetadata extra: AOD window start (epoch ms)
         const val KEY_SOURCE_STATUS = "sourceStatus" // session extra: why the audio is stuck/stuttering, or absent
@@ -145,6 +147,10 @@ class PlaybackService : MediaSessionService() {
     // Absolute epoch time (ms) of the currently-loaded source's position 0.
     private var windowStartMs = 0L
     private var liveEdgeRunnable: Runnable? = null
+    // The starred subprogramme being played by itself, if any. Outlives the source: a long one spans
+    // several archive windows, and errors re-open it.
+    private var singlePiece: SinglePiece? = null
+    private var pieceEndRunnable: Runnable? = null
 
     private var liveBuffer: LiveBuffer? = null
 
@@ -388,6 +394,7 @@ class PlaybackService : MediaSessionService() {
                 DebugLogger.i("onPlayWhenReadyChanged: $playWhenReady, reason=$reasonName")
                 updateRingStarvation(player)
                 if (playWhenReady) startStatusChecks() else stopStatusChecks()
+                if (playWhenReady) watchPieceEnd(player) else cancelPieceEndWatch()
                 if (!playWhenReady) {
                     adaptiveLoadControl.resetBuffer()
                     cancelBufferingTimeout()
@@ -1006,6 +1013,8 @@ class PlaybackService : MediaSessionService() {
 
     /** Play "live" — from the local ring, or straight off the network in simple mode. */
     private fun goLive(player: Player) {
+        singlePiece = null
+        cancelPieceEndWatch()
         if (simpleBuffering) {
             goLiveDirect(player)
             return
@@ -1164,6 +1173,44 @@ class PlaybackService : MediaSessionService() {
         liveEdgeRunnable = null
     }
 
+    /** Pauses at the end of [singlePiece]. Re-checked, as buffering makes the end come later. */
+    private fun watchPieceEnd(player: Player) {
+        cancelPieceEndWatch()
+        val piece = singlePiece ?: return
+        if (!player.playWhenReady) return
+        val wait = piece.checkAgainIn(windowStartMs + player.currentPosition.coerceAtLeast(0L))
+        if (wait == null) {
+            DebugLogger.i("The single piece is over — pausing")
+            player.pause()
+            return
+        }
+        pieceEndRunnable = Runnable { watchPieceEnd(player) }.also { handler.postDelayed(it, wait) }
+    }
+
+    private fun cancelPieceEndWatch() {
+        pieceEndRunnable?.let { handler.removeCallbacks(it) }
+        pieceEndRunnable = null
+    }
+
+    /** From the ring or the archive, whichever can serve [startMs]. */
+    private fun playFrom(player: Player, startMs: Long) {
+        val lb = liveBuffer
+        val now = System.currentTimeMillis()
+        // Ring for anything it holds, and for targets too close to the live edge for
+        // AOD to serve — playBufferAt clamps to the oldest buffered sample, so a short
+        // rewind right after going live plays from there instead of dropping into the
+        // AOD dead zone (the every-8s rebuffer loop). Older targets → archive.
+        // Simple buffering keeps no ring, so every rewind goes to the archive.
+        if (!simpleBuffering && lb != null &&
+            (lb.hasTime(startMs) || startMs > now - ringPreferMs)
+        ) {
+            playBufferAt(player, startMs)
+        } else {
+            loadAod(player, startMs)
+        }
+        watchPieceEnd(player)
+    }
+
     private fun silentSeconds(): Long =
         if (liveSilentSinceMs == 0L) 0L else (System.currentTimeMillis() - liveSilentSinceMs) / 1000L
 
@@ -1227,11 +1274,18 @@ class PlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     private inner class LiveResumePlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         override fun play() {
-            if (!reopenIfStale()) super.play()
+            if (!replayIfOver() && !reopenIfStale()) super.play()
         }
 
         override fun setPlayWhenReady(playWhenReady: Boolean) {
-            if (!playWhenReady || !reopenIfStale()) super.setPlayWhenReady(playWhenReady)
+            if (!playWhenReady || !replayIfOver() && !reopenIfStale()) super.setPlayWhenReady(playWhenReady)
+        }
+
+        private fun replayIfOver(): Boolean {
+            val piece = singlePiece?.takeIf { it.isOver && !exo.playWhenReady } ?: return false
+            DebugLogger.i("Resume after the end of a single piece — playing it again")
+            playFrom(exo, piece.restart())
+            return true
         }
 
         private fun reopenIfStale(): Boolean {
@@ -1271,22 +1325,17 @@ class PlaybackService : MediaSessionService() {
             when (customCommand.customAction) {
                 CMD_TIME_TRAVEL -> {
                     val startMs = args.getLong(KEY_START_MS, 0L)
-                    DebugLogger.i("onCustomCommand: TIME_TRAVEL startMs=$startMs")
+                    val endMs = args.getLong(KEY_END_MS, 0L)
+                    DebugLogger.i("onCustomCommand: TIME_TRAVEL startMs=$startMs endMs=$endMs")
                     if (startMs > 0L) {
-                        val lb = liveBuffer
-                        val now = System.currentTimeMillis()
-                        // Ring for anything it holds, and for targets too close to the live edge for
-                        // AOD to serve — playBufferAt clamps to the oldest buffered sample, so a short
-                        // rewind right after going live plays from there instead of dropping into the
-                        // AOD dead zone (the every-8s rebuffer loop). Older targets → archive.
-                        // Simple buffering keeps no ring, so every rewind goes to the archive.
-                        if (!simpleBuffering && lb != null &&
-                            (lb.hasTime(startMs) || startMs > now - ringPreferMs)
-                        ) {
-                            playBufferAt(player, startMs)
+                        val within = if (endMs > startMs) {
+                            singlePiece = SinglePiece(startMs, endMs)
+                            startMs
                         } else {
-                            loadAod(player, startMs)
+                            singlePiece?.jump(startMs, seek = args.getBoolean(KEY_SEEK))
                         }
+                        if (within == null) singlePiece = null
+                        playFrom(player, within ?: startMs)
                     }
                 }
                 CMD_GO_LIVE -> {

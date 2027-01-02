@@ -191,12 +191,13 @@ object RecognisedWorks {
     /** [recognised] works plus the [published] items that aren't among them, such as the news. */
     fun merge(recognised: List<Separator>, published: List<Separator>): List<Separator> {
         if (recognised.isEmpty()) return published
-        val extra = published.filter { item ->
-            val names = names(item)
-            recognised.none { abs(it.startMs - item.startMs) <= SAME_ITEM_MS && names(it).any(names::contains) }
-        }
+        val extra = published.filter { item -> recognised.none { isSameItem(it, item) } }
         return (recognised + extra).sortedBy { it.startMs }
     }
+
+    /** Whether both are likely the same item from two sources: a name in common, at about the same time. */
+    fun isSameItem(a: Separator, b: Separator): Boolean =
+        abs(a.startMs - b.startMs) <= SAME_ITEM_MS && names(b).let { names -> names(a).any(names::contains) }
 
     private fun names(item: Separator): Set<String> =
         Normalizer.normalize(item.title.lowercase(Locale.ROOT), Normalizer.Form.NFD)
