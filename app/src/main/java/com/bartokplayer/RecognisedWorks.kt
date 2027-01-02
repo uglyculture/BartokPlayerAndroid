@@ -45,8 +45,37 @@ data class SearchHit(
 data class FoundName(val name: String, val role: SearchRole, val programs: Int)
 
 data class SearchResult(val names: List<FoundName>, val works: List<SearchHit>, val programs: List<SearchHit>) {
-    val isEmpty: Boolean get() = names.isEmpty() && works.isEmpty() && programs.isEmpty()
+    /**
+     * The full programmes: those found themselves, then those in which a found work is played. A search
+     * for a composer, for one, finds only works.
+     */
+    val fullPrograms: List<SearchHit> = run {
+        val played = works.groupBy { it.programStartMs to it.programTitle }
+        val own = programs.map { p ->
+            val inIt = played[p.programStartMs to p.title].orEmpty()
+            p.copy(matched = (p.matched + inIt.flatMap { it.matched }).distinct())
+        }
+        val known = programs.map { it.programStartMs to it.title }.toSet()
+        own + (played - known).values.map { inIt ->
+            val first = inIt.first()
+            SearchHit(
+                title = first.programTitle,
+                detail = inIt.joinToString("\n") { it.title },
+                programTitle = "",
+                programStartMs = first.programStartMs,
+                programEndMs = first.programEndMs,
+                playMs = first.programStartMs,
+                exact = false,
+                matched = inIt.flatMap { it.matched }.distinct()
+            )
+        }
+    }
+
+    fun hits(scope: SearchScope): List<SearchHit> = if (scope == SearchScope.WORKS) works else fullPrograms
 }
+
+/** What a search lists: single works, which start right at the piece, or full programmes. */
+enum class SearchScope(val label: String) { WORKS("Művek"), PROGRAMS("Teljes műsorok") }
 
 /**
  * Works and their start times from the speech-recognition server (BartokAI, folder "server").
@@ -58,6 +87,7 @@ object RecognisedWorks {
 
     private const val TAG = "RecognisedWorks"
     private const val SAME_ITEM_MS = 5 * 60_000L
+    private const val MAX_HITS = 100
     private const val MOVED_MS = 60 * 60_000L
 
     /** Programmes of a Budapest day ("yyyy-MM-dd"); null when the server can't be reached. */
@@ -72,7 +102,7 @@ object RecognisedWorks {
 
     /** Works and programmes that match [query], in any role or only in [role]; null when the server can't be reached. */
     suspend fun search(query: String, role: SearchRole?): SearchResult? =
-        get("/search?q=" + URLEncoder.encode(query, "UTF-8") + (role?.let { "&role=${it.key}" } ?: ""))?.let(::parseSearch)
+        get("/search?limit=$MAX_HITS&q=" + URLEncoder.encode(query, "UTF-8") + (role?.let { "&role=${it.key}" } ?: ""))?.let(::parseSearch)
 
     private suspend fun get(path: String): String? = withContext(Dispatchers.IO) {
         try {

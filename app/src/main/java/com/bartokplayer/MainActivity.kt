@@ -1109,6 +1109,7 @@ fun BartokPlayerScreen(
     // What the search page looks for; a tap on a name anywhere fills it in.
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchRole by rememberSaveable { mutableStateOf<SearchRole?>(null) }
+    var searchScope by rememberSaveable { mutableStateOf(SearchScope.WORKS) }
     val searchName: (SearchRole, String) -> Unit = { role, name ->
         searchQuery = name
         searchRole = role
@@ -1285,6 +1286,8 @@ fun BartokPlayerScreen(
                 onQueryChange = { searchQuery = it },
                 role = searchRole,
                 onRoleChange = { searchRole = it },
+                scope = searchScope,
+                onScopeChange = { searchScope = it },
                 nowMs = nowMs,
                 onPlay = { ms -> showSearch = false; onTimeTravel(ms) },
                 onDismiss = { showSearch = false }

@@ -66,6 +66,22 @@ class ProgramDetailsTest {
         assertEquals(listOf("Fischer Iván"), hit.matched)
     }
 
+    @Test
+    fun `full programmes include those in which a found work is played`() {
+        fun work(title: String, hour: Int) = """{"composer": "Bach", "title": "$title", "performers": "", "starts_at": null,
+            "ends_at": null, "programme_title": "Koncert $hour", "programme_starts_at": "2026-12-22T$hour:00:00+00:00",
+            "programme_ends_at": "2026-12-22T$hour:50:00+00:00", "matched": ["Bach"]}"""
+        val found = RecognisedWorks.parseSearch("""{"works": [${work("Magnificat", 18)}, ${work("Air", 18)}, ${work("Chaconne", 20)}],
+            "programmes": [{"title": "Koncert 20", "description": "1. Bach: Chaconne", "starts_at": "2026-12-22T20:00:00+00:00",
+              "ends_at": "2026-12-22T20:50:00+00:00"}]}""")
+        assertEquals(listOf("Bach: Magnificat", "Bach: Air", "Bach: Chaconne"), found.hits(SearchScope.WORKS).map { it.title })
+        val programs = found.hits(SearchScope.PROGRAMS)
+        assertEquals(listOf("Koncert 20", "Koncert 18"), programs.map { it.title })
+        assertEquals(listOf("1. Bach: Chaconne", "Bach: Magnificat\nBach: Air"), programs.map { it.detail })
+        assertEquals(listOf(listOf("Bach"), listOf("Bach")), programs.map { it.matched })
+        assertEquals(programs[1].programStartMs, programs[1].playMs)
+    }
+
     // "Mesterek órája" of 30 December 2026, as the server described it, with what was announced on air.
     private val master = ProgramDetails.parse(JSONObject(
         javaClass.getResource("/details/mesterek-oraja-2026-12-30.json")!!.readText()))!!
