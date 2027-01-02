@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -29,6 +28,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -37,6 +37,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,7 +65,6 @@ import java.util.Locale
 import java.util.TimeZone
 
 private const val TYPING_PAUSE_MS = 350L
-private const val FIRST_HITS = 5
 
 private sealed interface SearchState {
     data object Idle : SearchState
@@ -74,13 +76,17 @@ private sealed interface SearchState {
 /**
  * Search in everything the server knows: by any word, or for a composer, conductor, performer, venue
  * or presenter. The names that match are offered first, because "Fischer" can be several people.
+ * A switch chooses between single works and full programmes.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     query: String,
     onQueryChange: (String) -> Unit,
     role: SearchRole?,
     onRoleChange: (SearchRole?) -> Unit,
+    scope: SearchScope,
+    onScopeChange: (SearchScope) -> Unit,
     nowMs: Long,
     onPlay: (Long) -> Unit,
     onDismiss: () -> Unit
@@ -93,8 +99,6 @@ fun SearchScreen(
     BackHandler { close() }
 
     var state by remember { mutableStateOf<SearchState>(SearchState.Idle) }
-    var allWorks by remember(query, role) { mutableStateOf(false) }
-    var allPrograms by remember(query, role) { mutableStateOf(false) }
     val terms = remember(query) { foldName(query).split(Regex("\\s+")).filter { it.length >= 2 } }
     val listState = rememberLazyListState()
     LaunchedEffect(query.trim(), role) {
@@ -108,6 +112,7 @@ fun SearchScreen(
             ?: SearchState.Unreachable
         listState.scrollToItem(0)
     }
+    LaunchedEffect(scope) { listState.scrollToItem(0) }
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) keyboard?.hide()
     }
@@ -159,6 +164,26 @@ fun SearchScreen(
                     RoleChip(r.label, role == r) { onRoleChange(if (role == r) null else r) }
                 }
             }
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                SearchScope.entries.forEachIndexed { i, s ->
+                    SegmentedButton(
+                        selected = scope == s,
+                        onClick = { onScopeChange(s) },
+                        shape = SegmentedButtonDefaults.itemShape(i, SearchScope.entries.size),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = Cyan.copy(alpha = 0.25f),
+                            activeContentColor = Cyan,
+                            activeBorderColor = Color(0xFF333333),
+                            inactiveContainerColor = Color.Transparent,
+                            inactiveContentColor = DimText,
+                            inactiveBorderColor = Color(0xFF333333)
+                        ),
+                        label = { Text(s.label, fontSize = 13.sp) }
+                    )
+                }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -171,16 +196,25 @@ fun SearchScreen(
                     SearchState.Unreachable -> item { Hint("A keresés most nem érhető el. Próbáld meg később.") }
                     is SearchState.Found -> {
                         val found = now.result
-                        if (found.isEmpty) item { Hint("Nincs találat erre: „${query.trim()}”") }
+                        val hits = found.hits(scope)
                         items(found.names) { name ->
                             NameRow(name) {
                                 onQueryChange(name.name)
                                 onRoleChange(name.role)
                             }
                         }
-                        // Works first: they start right at the piece.
-                        hits("Művek", found.works, allWorks, { allWorks = true }) { HitCard(it, terms, nowMs, onPlay) }
-                        hits("Műsorok", found.programs, allPrograms, { allPrograms = true }) { HitCard(it, terms, nowMs, onPlay) }
+                        items(hits) { HitCard(it, terms, nowMs, onPlay) }
+                        if (hits.isEmpty()) {
+                            // A presenter or a venue, for one, often belongs to a whole programme only.
+                            val other = SearchScope.entries.first { it != scope }
+                            val there = found.hits(other).size
+                            item { Hint(if (there == 0) "Nincs találat erre: „${query.trim()}”" else "Itt nincs találat.") }
+                            if (there > 0) item {
+                                TextButton(onClick = { onScopeChange(other) }) {
+                                    Text("${other.label}: $there találat", fontSize = 14.sp, color = Cyan)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -188,33 +222,9 @@ fun SearchScreen(
     }
 }
 
-/** A section of results that starts with a few, so that the next section stays in reach. */
-private fun LazyListScope.hits(
-    title: String,
-    found: List<SearchHit>,
-    showAll: Boolean,
-    onShowAll: () -> Unit,
-    card: @Composable (SearchHit) -> Unit
-) {
-    if (found.isEmpty()) return
-    item { Header(title) }
-    items(if (showAll) found else found.take(FIRST_HITS)) { card(it) }
-    if (!showAll && found.size > FIRST_HITS) {
-        item {
-            TextButton(onClick = onShowAll) { Text("További ${found.size - FIRST_HITS}", fontSize = 13.sp, color = Cyan) }
-        }
-    }
-}
-
 @Composable
 private fun Hint(text: String) =
     Text(text, color = DimText, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp, horizontal = 4.dp))
-
-@Composable
-private fun Header(text: String) = Text(
-    text, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Cyan,
-    modifier = Modifier.padding(start = 4.dp, top = 6.dp)
-)
 
 @Composable
 private fun RoleChip(label: String, selected: Boolean, onClick: () -> Unit) = FilterChip(
