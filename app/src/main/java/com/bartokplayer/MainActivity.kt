@@ -2193,7 +2193,7 @@ private fun ScheduleRow(
                 )
                 // Collapsed preview (optional, capped). The full text shows in the expanded
                 // section below.
-                val preview = program.details?.summary?.takeIf { it.isNotEmpty() } ?: program.description
+                val preview = program.form?.summary ?: program.details?.summary?.takeIf { it.isNotEmpty() } ?: program.description
                 if (showDescriptions && !expanded && preview.isNotBlank()) {
                     Text(
                         text = preview,
@@ -2211,7 +2211,8 @@ private fun ScheduleRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 68.dp, end = 16.dp, bottom = 8.dp)
+                    // A form has a column for times itself.
+                    .padding(start = if (program.form != null) 16.dp else 68.dp, end = 16.dp, bottom = 8.dp)
             ) {
                 if (program.description.isNotBlank() || program.recognised.isNotEmpty() || program.details != null) {
                     ProgramDescription(
@@ -3005,8 +3006,12 @@ fun ProgramCard(
             Spacer(Modifier.height(4.dp))
             // "Mesterek órája - Giuseppe Patanè vezényel" reads better as a series and an episode.
             val series = program.details?.takeIf { it.showTitle.isNotEmpty() && it.episodeTitle.isNotEmpty() }
+            val form = program.form
+            if (form != null && form.title.isNotEmpty() && form.series.isNotEmpty()) {
+                Text(form.series, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Cyan)
+            }
             Text(
-                text = series?.showTitle ?: program.title,
+                text = form?.title?.ifEmpty { form.series }?.takeIf { it.isNotEmpty() } ?: series?.showTitle ?: program.title,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
@@ -3022,8 +3027,15 @@ fun ProgramCard(
             val pieces = shown?.separators ?: parsed
             pieces.getOrNull(pieces.indexAt(focusMs))?.let { piece ->
                 Spacer(Modifier.height(6.dp))
-                ProgramPosition.at(program, pieces, focusMs)?.let { (number, count) ->
+                val position = if (form != null) FormLayout.position(form, program.recognisedAll, focusMs)
+                    else ProgramPosition.at(program, pieces, focusMs)
+                position?.let { (number, count) ->
                     Text("Mű: $number / $count", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = YellowAccent)
+                }
+                val block = form?.let { FormLayout.find(it.blocks, piece.startMs) }
+                if (block != null) {
+                    PlayingBlock(program, block, piece)
+                    return@let
                 }
                 Row {
                     Text(
@@ -3079,6 +3091,10 @@ private fun ProgramDescription(
     fontSize: TextUnit,
     lineHeight: TextUnit
 ) {
+    if (program.form != null) {
+        ProgramFormView(program, program.form, focusMs, nowMs, onTimeTravel)
+        return
+    }
     val parsed = remember(program) { DescriptionTimes.parse(program) }
 
     @Composable

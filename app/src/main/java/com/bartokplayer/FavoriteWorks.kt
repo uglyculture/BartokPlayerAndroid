@@ -59,7 +59,7 @@ object FavoriteWorks {
             item.group?.let { add(it) }
             if (performers.isNotBlank()) add(performers)
             // Nobody is named at the item itself, so it is whoever performs in the programme.
-            else program.details?.performance?.forEach { add(it.toString()) }
+            else (program.form?.facts ?: program.details?.performance)?.forEach { add(it.toString()) }
             if (work != null && part == null) work.parts.forEach {
                 add(it.fullTitle + if (it.performers.isBlank()) "" else " (${it.performers})")
             }

@@ -23,7 +23,8 @@ data class RecognisedProgram(
     val title: String,
     val works: List<Separator>,
     val finished: Boolean = false,
-    val details: ProgramDetails? = null
+    val details: ProgramDetails? = null,
+    val form: ProgramForm? = null
 )
 
 /** Something found by a search. [playMs] is where it starts, or where its programme does. */
@@ -92,7 +93,7 @@ object RecognisedWorks {
 
     /** Programmes of a Budapest day ("yyyy-MM-dd"); null when the server can't be reached. */
     suspend fun fetchDay(day: String): List<RecognisedProgram>? =
-        get("/programmes?date=$day")?.let(::parseDay)
+        (get("/forms?date=$day") ?: get("/programmes?date=$day"))?.let(::parseDay)     // an older server has no forms
 
     /**
      * The programme on air with the pieces announced so far; null when unknown. The server hurries, at a cost,
@@ -124,14 +125,20 @@ object RecognisedWorks {
 
     fun parseDay(json: String): List<RecognisedProgram> =
         JSONObject(json).getJSONArray("programmes").objects()
-            .map { program(it, it.getJSONArray("works")) }
+            .map { program(it, it.optJSONArray("works") ?: JSONArray(), it.optJSONObject("form")) }
 
     fun parseNow(json: String): RecognisedProgram? {
         val now = JSONObject(json)
-        return now.optJSONObject("programme")?.let { program(it, now.getJSONArray("pieces")) }
+        return now.optJSONObject("programme")?.let { program(it, now.getJSONArray("pieces"), now.optJSONObject("form")) }
     }
 
-    private fun program(json: JSONObject, works: JSONArray): RecognisedProgram {
+    private fun program(json: JSONObject, works: JSONArray, formJson: JSONObject?): RecognisedProgram {
+        if (formJson != null) {
+            val startMs = time(json, "starts_at")!!
+            val form = ProgramForm.parse(formJson, startMs)
+            return RecognisedProgram(startMs, json.getString("title"), if (form.isHeard) form.separators else emptyList(),
+                finished = json.optBoolean("recognised"), form = form)
+        }
         val separators = mutableListOf<Separator>()
         for (work in works.objects().filter { it.optString("source") != "schedule" }) {
             val title = listOf(work.getString("composer"), work.getString("title"))
@@ -210,7 +217,13 @@ object RecognisedWorks {
     /** [program] with what the server has in its [day], or only in what is on air [now]. */
     fun complete(program: ProgramInfo, day: List<RecognisedProgram>, now: RecognisedProgram?): ProgramInfo {
         val listed = find(program, day)
-        val withWorks = listed?.takeIf { it.works.isNotEmpty() } ?: find(program, listOfNotNull(now))
+        val onAir = find(program, listOfNotNull(now))
+        // On air, the server adds each piece to the form as soon as it is announced.
+        val latest = listOfNotNull(listed?.takeIf { it.finished }, onAir, listed).firstOrNull { it.form != null }
+        if (latest != null) {
+            return program.copy(recognised = latest.works, recognisedAll = latest.finished, form = latest.form)
+        }
+        val withWorks = listed?.takeIf { it.works.isNotEmpty() } ?: onAir
         return program.copy(
             recognised = withWorks?.works.orEmpty(),
             recognisedAll = withWorks?.finished == true,

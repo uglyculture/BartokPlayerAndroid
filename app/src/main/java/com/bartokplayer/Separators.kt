@@ -25,7 +25,8 @@ data class Separator(
     val followedBy: List<String> = emptyList()
 ) {
     /** What may be playing: without known starts, any of the works announced together. */
-    val playingTitle: String get() = (listOf(title) + followedBy).joinToString(" · ")
+    val playingTitle: String
+        get() = (listOf(title) + followedBy).let { if (it.size <= 3) it else it.take(2) + "…" }.joinToString(" · ")
 }
 
 /** Index of the subprogramme playing at [atMs]; -1 before the first one and after a known end. */
@@ -74,6 +75,7 @@ object DescriptionTimes {
 
     /** With the works found in the audio, if there are any, replacing their published times. */
     fun parse(program: ProgramInfo): Result {
+        if (program.form != null) return Result(program.form.separators, "", "")
         val published = parse(program.description, program.start.time, program.end.time)
         return published.copy(separators = RecognisedWorks.merge(program.recognised, published.separators))
     }

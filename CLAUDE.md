@@ -22,6 +22,7 @@ Android app that streams and plays Bartók Rádió (Hungarian classical music ra
   - `Separators.kt` — Subprogramme start times, and reading them from descriptions
   - `RecognisedWorks.kt` — Works and the current piece from the speech-recognition server
   - `ProgramDetails.kt`, `ProgramDetailsView.kt` — Descriptions split into fields by the server, and the current position in them
+  - `ProgramForm.kt`, `ProgramFormView.kt` — A programme in the server's common form, and how it is shown; the other views are only for a server without forms
   - `RepeatedPerformers.kt` — Names whoever performs throughout a programme once, not at every work
   - `Favorites.kt`, `FavoriteWorks.kt` — Starred programmes and single subprogrammes, and keeping the latter's times up to date
   - `SinglePiece.kt` — A starred subprogramme played by itself, pausing at its end

@@ -22,7 +22,9 @@ data class ProgramInfo(
     /** Whether [recognised] is the whole programme, and not only what was announced so far. */
     val recognisedAll: Boolean = false,
     /** Title and description split into fields by the server, if it has them. */
-    val details: ProgramDetails? = null
+    val details: ProgramDetails? = null,
+    /** All of the above in the server's common form, if it has one. Then only this is shown. */
+    val form: ProgramForm? = null
 )
 
 /**
